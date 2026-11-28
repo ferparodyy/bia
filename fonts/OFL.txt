@@ -1,0 +1,3 @@
+Fonts in this folder: Big Shoulders Display (Copyright The Big Shoulders Project Authors) and
+Manrope (Copyright The Manrope Project Authors), from Google Fonts.
+Both are licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
