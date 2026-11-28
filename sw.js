@@ -1,5 +1,5 @@
-// Bía service worker — version fe06ac881fc5
-const CACHE = 'bia-fe06ac881fc5';
+// Bía service worker — version 5587b40fd4cf
+const CACHE = 'bia-5587b40fd4cf';
 const ASSETS = ["./","index.html","manifest.webmanifest","fonts/BigShouldersDisplay-latin-ext.woff2","fonts/BigShouldersDisplay-latin.woff2","fonts/Manrope-latin-ext.woff2","fonts/Manrope-latin.woff2","icons/apple-touch-icon.png","icons/favicon-48.png","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png"];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)
