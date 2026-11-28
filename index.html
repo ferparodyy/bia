@@ -1049,6 +1049,52 @@ table.foods { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); f
 .myth { display: flex; gap: 14px; align-items: flex-start; }
 .myth svg { width: 44px; height: 44px; color: var(--accent); flex: none; }
 .myth-band { color: var(--line-strong); }
+
+/* ---------- Test: the coach-style intake that builds a personal plan ---------- */
+body.is-test .tabs, body.is-test #perfil-btn { display: none; }
+body.is-test .app { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
+.test { padding-top: 4px; }
+.test-hero { display: flex; flex-direction: column; gap: 8px; }
+.test-laurel { width: 64px; height: 64px; color: var(--accent); }
+.test-top { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; align-items: center; margin-left: -10px; }
+.test-progress { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.test-progress > i { display: block; height: 100%; width: var(--p); background: var(--accent); border-radius: 3px; transition: width .25s ease; }
+#test-q:focus { outline: none; }
+.opts { display: flex; flex-direction: column; gap: 10px; }
+.opt {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; min-height: 60px;
+  padding: 12px 14px; border-radius: var(--r-lg); border: 1.5px solid var(--line-strong); background: var(--surface);
+  color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.opt-mark { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line-strong); display: grid; place-items: center; color: transparent; }
+.opt[role="checkbox"] .opt-mark { border-radius: 7px; }
+.opt-mark svg { width: 15px; height: 15px; }
+.opt[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.opt[aria-checked="true"] .opt-mark { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.opt-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.opt-t { font-weight: 700; font-size: var(--fs-md); }
+.opt-d { color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.35; }
+.days-pick { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.day-pick {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 64px;
+  border-radius: var(--r-md); border: 1.5px solid var(--line-strong); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; padding: 0;
+}
+.day-pick b { font-family: var(--font-display); font-size: 22px; font-weight: 800; line-height: 1; }
+.day-pick span { font-size: 11px; color: var(--ink-3); }
+.day-pick[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.day-pick[aria-pressed="true"] span { color: var(--accent-ink); }
+.test-foot { position: sticky; bottom: 0; z-index: 2; padding-block: 16px calc(env(safe-area-inset-bottom, 0px) + 4px); background: linear-gradient(transparent, var(--bg) 16px); }
+.plan-sum { display: flex; flex-direction: column; margin: 0; border-top: 1px solid var(--line); }
+.plan-sum > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.plan-sum dt { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); padding-top: 3px; }
+.plan-sum dd { margin: 0; color: var(--ink); }
+.plan-week-sum { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.plan-week-sum li { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.plan-week-sum li > span { color: var(--ink-2); }
+.plan-week-sum li.is-rest strong { color: var(--ink-3); font-weight: 500; }
+.ex-sum { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.ex-sum li { padding-left: 2px; }
+.ex-sum li > span:first-child { display: block; font-weight: 700; }
 </style>
 
 <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
@@ -5764,6 +5810,742 @@ window.Rig = Rig;
 
 </script>
 <script>
+/* src/coach.js */
+/*
+ * src/coach.js — "el entrenador" de Bía → window.Coach
+ *
+ * A coach-style intake test (QUESTIONS) and a rule-based generator that turns the answers into a personal
+ * program + nutrition with the SAME schema as src/data/program.js and src/data/nutrition.js (see SPEC.md),
+ * so the rest of the app works unchanged. Gym only (full equipment). Pure functions: no DOM, loads in Node.
+ *
+ * The original "Rumbo al 19" plan is never touched: the app uses a generated plan only when the profile has one.
+ */
+(function () {
+  'use strict';
+  var W = typeof window !== 'undefined' ? window : this;
+
+  // ---------------------------------------------------------------------------
+  // Dates (YYYY-MM-DD strings, calendar math in UTC)
+  // ---------------------------------------------------------------------------
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function isYmd(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+  function toDate(s) { var p = s.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); }
+  function fromDate(d) { return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+  function addDays(s, n) { var d = toDate(s); d.setUTCDate(d.getUTCDate() + n); return fromDate(d); }
+  function diffDays(a, b) { return Math.round((toDate(a) - toDate(b)) / 86400000); }
+  function isoDow(s) { var d = toDate(s).getUTCDay(); return d === 0 ? 7 : d; }
+  function mondayOf(s) { return addDays(s, 1 - isoDow(s)); }
+  var WDL = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  var WD = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+  var MOL = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  function dayNum(s) { return +s.split('-')[2]; }
+  function fmtLong(s) { return WDL[isoDow(s) - 1] + ' ' + dayNum(s) + ' de ' + MOL[+s.split('-')[1] - 1]; }
+  function fmtTime(hhmm) {
+    var p = String(hhmm).split(':'); var h = +p[0], m = p[1] || '00';
+    var suf = h < 12 ? 'a. m.' : 'p. m.'; var h12 = h % 12 === 0 ? 12 : h % 12;
+    return h12 + (m === '00' ? '' : ':' + m) + ' ' + suf;
+  }
+  function listJoin(a) { return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1]; }
+  function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+
+  // ---------------------------------------------------------------------------
+  // The test (rendered by app.js). Copy is Spanish (Colombia), "tú", never gendered about the person.
+  // ---------------------------------------------------------------------------
+  var GOALS = {
+    musculo: { label: 'Ganar músculo', desc: 'Más tamaño, sobre todo en las zonas que elijas.' },
+    atletico: { label: 'Atlético y marcado', desc: 'Músculo bien repartido, abdomen marcado y fuerza con tu propio peso.' },
+    grasa: { label: 'Bajar grasa', desc: 'Perder grasa y conservar, o ganar, músculo.' },
+    fuerza: { label: 'Ganar fuerza', desc: 'Mover más peso en los ejercicios grandes.' }
+  };
+  var FOCUS = {
+    brazos: 'Brazos', pecho: 'Pecho', hombros: 'Hombros', espalda: 'Espalda', piernas: 'Piernas y glúteos', abdomen: 'Abdomen'
+  };
+  var TIMES = { '06:00': 'Temprano', '09:30': 'Media mañana', '12:30': 'Mediodía', '17:00': 'En la tarde', '19:30': 'En la noche' };
+
+  var QUESTIONS = [
+    { id: 'nickname', type: 'text', title: '¿Cómo te llamo?', help: 'Tu nombre o un apodo. Lo verás en tu perfil.', placeholder: 'Tu nombre o apodo', optional: true },
+    { id: 'goal', type: 'single', title: '¿Qué quieres lograr?', help: 'Elige lo que más te importa ahora. Más adelante puedes repetir el test.',
+      options: Object.keys(GOALS).map(function (k) { return { v: k, label: GOALS[k].label, desc: GOALS[k].desc }; }) },
+    { id: 'body', type: 'single', title: '¿Cómo es tu cuerpo hoy?', help: 'Con esto decido si te toca comer más, igual o un poco menos.',
+      options: [
+        { v: 'delgado', label: 'Contextura delgada', desc: 'Me cuesta subir de peso.' },
+        { v: 'medio', label: 'Contextura media', desc: 'Ni me cuesta subir ni bajar.' },
+        { v: 'grasa', label: 'Con algo de grasa de más', desc: 'Sobre todo en el abdomen o la cintura.' }
+      ] },
+    { id: 'focus', type: 'multi', max: 3, title: '¿Qué zonas quieres priorizar?', help: 'Hasta 3. Les doy más trabajo sin descuidar el resto del cuerpo.',
+      options: Object.keys(FOCUS).map(function (k) { return { v: k, label: FOCUS[k] }; }), noneLabel: 'Todo por igual' },
+    { id: 'target', type: 'target', title: '¿Tienes una fecha meta?', help: 'Un viaje, un evento, un cumpleaños… Armo el plan para que ese día llegues en tu mejor momento.' },
+    { id: 'experience', type: 'single', title: '¿Cuánto llevas entrenando con pesas?', help: 'Con esto elijo cuántas series haces y con qué pesos empiezas.',
+      options: [
+        { v: 0, label: 'Nada o casi nada' },
+        { v: 1, label: 'Menos de 6 meses' },
+        { v: 2, label: 'Entre 6 meses y 2 años' },
+        { v: 3, label: 'Más de 2 años' }
+      ] },
+    { id: 'days', type: 'days', min: 2, max: 6, title: '¿Qué días puedes ir al gimnasio?', help: 'Elige entre 2 y 6. Con 3 a 5 días se avanza muy bien.' },
+    { id: 'time', type: 'single', title: '¿A qué hora entrenas normalmente?', help: 'Ordeno tus comidas alrededor del entreno.',
+      options: [
+        { v: '06:00', label: 'Temprano', desc: 'Entre las 5 y las 8 a. m.' },
+        { v: '09:30', label: 'Media mañana', desc: 'Entre las 8 y las 11 a. m.' },
+        { v: '12:30', label: 'Mediodía', desc: 'Entre las 11 a. m. y las 2 p. m.' },
+        { v: '17:00', label: 'En la tarde', desc: 'Entre las 3 y las 6 p. m.' },
+        { v: '19:30', label: 'En la noche', desc: 'Después de las 6 p. m.' }
+      ] },
+    { id: 'minutes', type: 'single', title: '¿Cuánto tiempo tienes por sesión?', help: 'Sin contar el camino al gimnasio.',
+      options: [{ v: 45, label: '45 minutos' }, { v: 60, label: 'Una hora' }, { v: 75, label: '75 minutos o más' }] },
+    { id: 'swim', type: 'single', title: '¿Quieres sumar natación?', help: 'Suma condición física y ayuda a recuperar, sin quitarle al músculo.',
+      options: [
+        { v: 'no', label: 'No, solo gimnasio' },
+        { v: 'basico', label: 'Sí, nado lo básico' },
+        { v: 'bien', label: 'Sí, nado bien' }
+      ] },
+    { id: 'injuries', type: 'multi', title: '¿Tienes alguna molestia o lesión?', help: 'Cambio los ejercicios que podrían molestarte. Si duele de verdad, consulta a un profesional.',
+      options: [
+        { v: 'hombro', label: 'Hombro' }, { v: 'rodilla', label: 'Rodilla' },
+        { v: 'espalda', label: 'Espalda baja' }, { v: 'codo', label: 'Codo o muñeca' }
+      ], noneLabel: 'Ninguna' },
+    { id: 'stats', type: 'stats', title: 'Por último, tus datos', help: 'Con tu peso calculo las calorías y la proteína. Puedes dejarlos en blanco y llenarlos después en tu perfil.' }
+  ];
+
+  /** Returns the id of the first unanswered required question, or null when the test is complete. */
+  function missing(a) {
+    a = a || {};
+    if (!GOALS[a.goal]) return 'goal';
+    if (['delgado', 'medio', 'grasa'].indexOf(a.body) < 0) return 'body';
+    if (!Array.isArray(a.focus)) return 'focus';
+    if (!a.target || (a.target.has && !isYmd(a.target.date))) return 'target';
+    if ([0, 1, 2, 3].indexOf(a.experience) < 0) return 'experience';
+    if (!Array.isArray(a.days) || a.days.length < 2 || a.days.length > 6) return 'days';
+    if (!TIMES[a.time]) return 'time';
+    if ([45, 60, 75].indexOf(a.minutes) < 0) return 'minutes';
+    if (['no', 'basico', 'bien'].indexOf(a.swim) < 0) return 'swim';
+    if (!Array.isArray(a.injuries)) return 'injuries';
+    return null;
+  }
+  /** Allowed goal dates: from 2 weeks to 6 months out. */
+  function targetRange(today) { return { min: addDays(today, 14), max: addDays(today, 182) }; }
+
+  // ---------------------------------------------------------------------------
+  // Exercise selection
+  // ---------------------------------------------------------------------------
+  function exLib() { return (W.APP_DATA && W.APP_DATA.exercises) || {}; }
+
+  // Movement patterns → candidates in order of preference (all ids from the library).
+  var PAT = {
+    hpush: ['press-banca', 'press-plano-mancuernas', 'press-maquina-pecho'],
+    hpushB: ['press-plano-mancuernas', 'press-maquina-pecho', 'press-banca'],
+    incline: ['press-inclinado-mancuernas', 'press-maquina-pecho'],
+    chestIso: ['aperturas-cable', 'pec-deck'],
+    dips: ['fondos-paralelas'],
+    pushup: ['flexiones'],
+    vpush: ['press-militar-mancuernas'],
+    side: ['elevaciones-laterales', 'elevaciones-laterales-cable'],
+    sideB: ['elevaciones-laterales-cable', 'elevaciones-laterales'],
+    rear: ['face-pull', 'pajaros-maquina'],
+    rearB: ['pajaros-maquina', 'face-pull'],
+    vpull: ['jalon-pecho', 'dominadas-asistidas'],
+    vpullAth: ['dominadas-asistidas', 'jalon-pecho'],
+    hpull: ['remo-polea-baja', 'remo-maquina', 'remo-mancuerna'],
+    hpullB: ['remo-mancuerna', 'remo-maquina', 'remo-polea-baja'],
+    bic: ['curl-barra', 'curl-mancuernas-alterno', 'curl-cable'],
+    bicB: ['curl-inclinado', 'curl-mancuernas-alterno', 'curl-cable'],
+    bic2: ['curl-martillo', 'curl-cable'],
+    bic2B: ['curl-predicador', 'curl-cable', 'curl-martillo'],
+    tri: ['extension-polea-cuerda', 'extension-overhead-cable'],
+    triB: ['press-frances', 'extension-overhead-cable', 'extension-polea-cuerda'],
+    tri2: ['extension-overhead-cable', 'extension-polea-cuerda'],
+    squat: ['prensa', 'sentadilla-goblet'],
+    squatB: ['sentadilla-goblet', 'prensa'],
+    quadIso: ['extension-cuadriceps'],
+    hinge: ['peso-muerto-rumano', 'curl-femoral'],
+    hamIso: ['curl-femoral'],
+    calves: ['elevacion-talones'],
+    core: ['crunch-polea', 'elevacion-piernas', 'plancha'],
+    coreB: ['elevacion-piernas', 'plancha', 'crunch-polea'],
+    coreC: ['plancha', 'crunch-polea', 'elevacion-piernas']
+  };
+  var INJURY_AVOID = {
+    hombro: ['press-militar-mancuernas', 'fondos-paralelas', 'flexiones-diamante', 'press-banca', 'press-frances'],
+    rodilla: ['sentadilla-goblet', 'extension-cuadriceps'],
+    espalda: ['peso-muerto-rumano', 'sentadilla-goblet', 'elevacion-piernas'],
+    codo: ['press-frances', 'curl-barra', 'press-cerrado', 'flexiones-diamante', 'fondos-paralelas', 'curl-predicador']
+  };
+  // Suggested first loads for someone with under 6 months of training (bar included for barbells; per hand for dumbbells).
+  var BASE_KG = {
+    'press-banca': 25, 'press-plano-mancuernas': 10, 'press-inclinado-mancuernas': 8, 'press-maquina-pecho': 25,
+    'aperturas-cable': 5, 'pec-deck': 20, 'press-militar-mancuernas': 6, 'elevaciones-laterales': 4,
+    'elevaciones-laterales-cable': 2.5, 'face-pull': 10, 'pajaros-maquina': 15, 'curl-barra': 15,
+    'curl-mancuernas-alterno': 6, 'curl-martillo': 8, 'curl-inclinado': 6, 'curl-predicador': 10, 'curl-cable': 10,
+    'extension-polea-cuerda': 15, 'press-frances': 10, 'extension-overhead-cable': 10, 'press-cerrado': 20,
+    'jalon-pecho': 30, 'remo-polea-baja': 30, 'remo-mancuerna': 12, 'remo-maquina': 25, 'prensa': 40,
+    'sentadilla-goblet': 10, 'peso-muerto-rumano': 30, 'curl-femoral': 20, 'extension-cuadriceps': 20,
+    'elevacion-talones': 30, 'crunch-polea': 20
+  };
+  var EXP_FACTOR = [0.85, 1, 1.35, 1.7];
+  var MIN_KG = { 'press-banca': 20, 'press-cerrado': 20, 'peso-muerto-rumano': 20, 'curl-barra': 10, 'curl-predicador': 10, 'press-frances': 10 };
+
+  function roundLoad(kg, load) {
+    if (load === 'dumbbell') return Math.max(2, Math.round(kg / 2) * 2);
+    if (load === 'machine') return Math.max(5, Math.round(kg / 5) * 5);
+    if (load === 'cable') return Math.max(2.5, Math.round(kg / 2.5) * 2.5);
+    if (load === 'barbell') return Math.round(kg / 2.5) * 2.5;
+    return Math.round(kg);
+  }
+  function startKgFor(id, ctx) {
+    var e = exLib()[id] || {};
+    if (id === 'dominadas-asistidas') {
+      if (!(ctx.weightKg > 30)) return null;
+      return Math.max(5, Math.round(ctx.weightKg * (ctx.exp >= 2 ? 0.3 : 0.5) / 5) * 5);   // assistance: less is harder
+    }
+    if (BASE_KG[id] == null) return null;
+    var kg = roundLoad(BASE_KG[id] * EXP_FACTOR[ctx.exp], e.load);
+    return Math.max(kg, MIN_KG[id] || 0);
+  }
+
+  // Reps / RIR / rest by goal and role. Roles: main (first big lift), comp, bw (own-bodyweight compound), iso, small, core.
+  var SCHEME = {
+    musculo: { main: [[8, 12], 2, 120], comp: [[8, 12], 2, 120], bw: [[6, 12], 2, 120], iso: [[10, 15], 1, 75], small: [[12, 20], 1, 60], core: [[10, 15], 1, 60] },
+    atletico: { main: [[6, 10], 2, 150], comp: [[8, 12], 2, 120], bw: [[5, 10], 2, 120], iso: [[10, 15], 1, 60], small: [[12, 20], 1, 60], core: [[10, 15], 1, 45] },
+    grasa: { main: [[8, 12], 2, 120], comp: [[8, 12], 2, 90], bw: [[6, 12], 2, 90], iso: [[12, 15], 1, 60], small: [[15, 20], 1, 45], core: [[12, 20], 1, 45] },
+    fuerza: { main: [[4, 6], 2, 180], comp: [[6, 8], 2, 150], bw: [[4, 8], 2, 150], iso: [[8, 12], 2, 75], small: [[12, 15], 1, 60], core: [[8, 12], 1, 60] }
+  };
+  var SETS = { main: [3, 3, 4, 4], comp: [3, 3, 3, 4], bw: [3, 3, 3, 4], iso: [2, 3, 3, 3], small: [3, 3, 3, 4], core: [2, 3, 3, 3] };
+  var BW_IDS = { 'dominadas-asistidas': 1, 'fondos-paralelas': 1, 'flexiones': 1 };
+
+  /* Session templates: [pattern, role, focus tag, optional?]. Optional slots go first when time is short. */
+  var T = {
+    fullA: { title: 'Cuerpo completo A', kind: 'upper', slots: [['hpush', 'main', 'pecho'], ['vpull', 'comp', 'espalda'], ['squat', 'comp', 'piernas'], ['side', 'small', 'hombros'], ['bic', 'iso', 'brazos'], ['core', 'core', 'abdomen', 1]] },
+    fullB: { title: 'Cuerpo completo B', kind: 'upper', slots: [['hpull', 'main', 'espalda'], ['incline', 'comp', 'pecho'], ['hinge', 'comp', 'piernas'], ['rear', 'small', 'hombros'], ['tri', 'iso', 'brazos'], ['coreB', 'core', 'abdomen', 1]] },
+    fullC: { title: 'Cuerpo completo C', kind: 'upper', slots: [['hpushB', 'main', 'pecho'], ['vpullAth', 'comp', 'espalda'], ['squatB', 'comp', 'piernas'], ['hamIso', 'iso', 'piernas', 1], ['sideB', 'small', 'hombros'], ['bic2', 'iso', 'brazos', 1], ['tri2', 'iso', 'brazos', 1]] },
+    torsoA: { title: 'Torso A · pecho', kind: 'upper', slots: [['hpush', 'main', 'pecho'], ['hpull', 'comp', 'espalda'], ['incline', 'comp', 'pecho'], ['vpull', 'comp', 'espalda'], ['side', 'small', 'hombros'], ['tri', 'iso', 'brazos'], ['bic', 'iso', 'brazos', 1]] },
+    torsoB: { title: 'Torso B · espalda', kind: 'upper', slots: [['vpullAth', 'main', 'espalda'], ['hpushB', 'comp', 'pecho'], ['hpullB', 'comp', 'espalda'], ['chestIso', 'iso', 'pecho'], ['sideB', 'small', 'hombros'], ['bicB', 'iso', 'brazos'], ['tri2', 'iso', 'brazos', 1]] },
+    piernaA: { title: 'Pierna A · cuádriceps', kind: 'lower', slots: [['squat', 'main', 'piernas'], ['hinge', 'comp', 'piernas'], ['quadIso', 'iso', 'piernas'], ['hamIso', 'iso', 'piernas'], ['calves', 'small', 'piernas', 1], ['core', 'core', 'abdomen']] },
+    piernaB: { title: 'Pierna B · femoral', kind: 'lower', slots: [['hinge', 'main', 'piernas'], ['squatB', 'comp', 'piernas'], ['hamIso', 'iso', 'piernas'], ['calves', 'small', 'piernas', 1], ['coreB', 'core', 'abdomen']] },
+    brazos: { title: 'Brazos y hombros', kind: 'upper', slots: [['vpush', 'comp', 'hombros'], ['bic', 'iso', 'brazos'], ['triB', 'iso', 'brazos'], ['side', 'small', 'hombros'], ['bic2B', 'iso', 'brazos'], ['tri', 'iso', 'brazos'], ['rearB', 'small', 'hombros', 1]] },
+    empujeA: { title: 'Empuje A · pecho y tríceps', kind: 'upper', slots: [['hpush', 'main', 'pecho'], ['incline', 'comp', 'pecho'], ['vpush', 'comp', 'hombros'], ['side', 'small', 'hombros'], ['tri', 'iso', 'brazos'], ['chestIso', 'iso', 'pecho', 1]] },
+    tironA: { title: 'Tirón A · espalda y bíceps', kind: 'upper', slots: [['vpull', 'main', 'espalda'], ['hpull', 'comp', 'espalda'], ['rear', 'small', 'hombros'], ['bic', 'iso', 'brazos'], ['bic2', 'iso', 'brazos'], ['core', 'core', 'abdomen', 1]] },
+    empujeB: { title: 'Empuje B · hombro y pecho', kind: 'upper', slots: [['incline', 'main', 'pecho'], ['hpushB', 'comp', 'pecho'], ['dips', 'bw', 'pecho', 1], ['sideB', 'small', 'hombros'], ['triB', 'iso', 'brazos'], ['chestIso', 'iso', 'pecho', 1]] },
+    tironB: { title: 'Tirón B · espalda y bíceps', kind: 'upper', slots: [['hpullB', 'main', 'espalda'], ['vpullAth', 'comp', 'espalda'], ['rearB', 'small', 'hombros'], ['bicB', 'iso', 'brazos'], ['bic2B', 'iso', 'brazos', 1], ['coreB', 'core', 'abdomen', 1]] }
+  };
+  var SPLITS = {
+    2: { name: 'Cuerpo completo', keys: ['fullA', 'fullB'] },
+    3: { name: 'Cuerpo completo', keys: ['fullA', 'fullB', 'fullC'] },
+    4: { name: 'Torso y pierna', keys: ['torsoA', 'piernaA', 'torsoB', 'piernaB'] },
+    5: { name: 'Torso, pierna y brazos', keys: ['torsoA', 'piernaA', 'brazos', 'torsoB', 'piernaB'] },
+    6: { name: 'Empuje, tirón y pierna', keys: ['empujeA', 'tironA', 'piernaA', 'empujeB', 'tironB', 'piernaB'] }
+  };
+  var SESSION_ID = {
+    fullA: 'cuerpo-a', fullB: 'cuerpo-b', fullC: 'cuerpo-c', torsoA: 'torso-a', torsoB: 'torso-b', piernaA: 'pierna-a',
+    piernaB: 'pierna-b', brazos: 'brazos-hombros', empujeA: 'empuje-a', tironA: 'tiron-a', empujeB: 'empuje-b', tironB: 'tiron-b'
+  };
+
+  function allowed(id, ctx) {
+    if (!exLib()[id]) return false;
+    for (var i = 0; i < ctx.injuries.length; i++) if ((INJURY_AVOID[ctx.injuries[i]] || []).indexOf(id) >= 0) return false;
+    if (id === 'fondos-paralelas' && ctx.exp < 1) return false;     // dips need a base first
+    return true;
+  }
+  function pick(pattern, ctx, used) {
+    var c = PAT[pattern] || [];
+    for (var i = 0; i < c.length; i++) if (allowed(c[i], ctx) && !used[c[i]]) return c[i];
+    return null;
+  }
+  function blockFor(id, role, ctx, prio) {
+    var e = exLib()[id] || {};
+    if (BW_IDS[id] && role !== 'core') role = 'bw';
+    var s = SCHEME[ctx.goal][role] || SCHEME[ctx.goal].comp;
+    var sets = SETS[role][ctx.exp] + (prio ? 1 : 0);
+    var b = { ex: id, sets: Math.min(sets, 5), reps: s[0].slice(), rir: s[1], restSec: s[2], startKg: startKgFor(id, ctx) };
+    if (id === 'press-banca' && ctx.goal !== 'fuerza') { b.reps = [6, 10]; b.restSec = Math.max(b.restSec, 150); }
+    if (id === 'flexiones') { b.reps = ctx.goal === 'fuerza' ? [6, 12] : [10, 20]; b.restSec = 75; b.startKg = null; }
+    if (id === 'plancha') { delete b.reps; b.secs = ctx.exp >= 2 ? [40, 60] : [30, 45]; b.rir = null; b.restSec = 60; b.startKg = null; }
+    if (id === 'elevacion-piernas') { b.reps = [8, 15]; b.startKg = null; }
+    if (e.load === 'bodyweight' && id !== 'plancha') b.startKg = null;
+    if (id === 'dominadas-asistidas') b.note = 'El número es la ayuda de la máquina: cuando hagas todas las repeticiones, baja la ayuda 5 kg.';
+    if (id === 'press-banca') b.note = 'Con los topes de seguridad puestos y nunca al fallo.';
+    b.superset = null;
+    return b;
+  }
+  function estMinutes(blocks) {
+    var sec = 0;
+    blocks.forEach(function (b) { sec += b.sets * ((b.restSec || 60) + (b.secs ? b.secs[1] : 40)) + 60; });   // + ~1 min to change station
+    return Math.round(8 + sec / 60);
+  }
+
+  function buildGymSession(key, ctx) {
+    var tpl = T[key];
+    var used = {};
+    var slots = tpl.slots.map(function (s) { return { pat: s[0], role: s[1], tag: s[2], opt: !!s[3] }; });
+    var upper = tpl.kind === 'upper';
+    // Goal and priority adjustments
+    if (ctx.goal === 'atletico') {
+      if (upper && !slots.some(function (s) { return s.tag === 'abdomen'; })) slots.push({ pat: 'coreC', role: 'core', tag: 'abdomen', opt: false });
+      if (key === 'torsoA' || key === 'fullC' || key === 'empujeA') slots.splice(3, 0, { pat: 'dips', role: 'bw', tag: 'pecho', opt: true });
+      if (key === 'torsoB' || key === 'fullB' || key === 'brazos') slots.push({ pat: 'pushup', role: 'bw', tag: 'pecho', opt: true });
+      slots.forEach(function (s) { if (s.tag === 'abdomen') s.opt = false; });
+    }
+    if (ctx.goal === 'grasa') slots.forEach(function (s) { if (s.tag === 'abdomen') s.opt = false; });
+    if (ctx.focus.indexOf('abdomen') >= 0 && !slots.some(function (s) { return s.tag === 'abdomen'; })) slots.push({ pat: 'coreC', role: 'core', tag: 'abdomen', opt: false });
+    if (ctx.focus.indexOf('brazos') >= 0 && upper) {
+      slots.forEach(function (s) { if (s.tag === 'brazos') s.opt = false; });
+      if (!slots.some(function (s) { return s.pat.indexOf('bic') === 0; })) slots.push({ pat: 'bic2', role: 'iso', tag: 'brazos', opt: false });
+      if (!slots.some(function (s) { return s.pat.indexOf('tri') === 0; })) slots.push({ pat: 'tri2', role: 'iso', tag: 'brazos', opt: false });
+    }
+    if (ctx.focus.indexOf('pecho') >= 0 && (key === 'torsoA' || key === 'fullA') && !slots.some(function (s) { return s.pat === 'chestIso'; })) slots.splice(3, 0, { pat: 'chestIso', role: 'iso', tag: 'pecho', opt: false });
+    if (ctx.focus.indexOf('hombros') >= 0 && tpl.kind === 'lower') slots.splice(slots.length - 1, 0, { pat: 'sideB', role: 'small', tag: 'hombros', opt: false });
+    if (ctx.focus.indexOf('piernas') >= 0) slots.forEach(function (s) { if (s.tag === 'piernas') s.opt = false; });
+
+    var blocks = [];
+    slots.forEach(function (s) {
+      var id = pick(s.pat, ctx, used);
+      if (!id) return;
+      used[id] = 1;
+      var prio = ctx.focus.indexOf(s.tag) >= 0;
+      var b = blockFor(id, s.role, ctx, prio);
+      b._opt = s.opt; b._prio = prio; b._role = s.role; b._tag = s.tag;
+      blocks.push(b);
+    });
+    // Fit the time the person has: drop optional slots, then trim sets, then drop the last non-priority slot.
+    var budget = ctx.minutes + 3;
+    var small = function (b) { return b._role === 'iso' || b._role === 'small' || b._role === 'core'; };
+    // Cheapest cuts first: optional slots, extra sets on accessories, accessories themselves, and only then the big lifts.
+    var steps = [
+      function () { for (var i = blocks.length - 1; i >= 0; i--) if (blocks[i]._opt) { blocks.splice(i, 1); return true; } },
+      function () { for (var i = blocks.length - 1; i >= 0; i--) if (!blocks[i]._prio && blocks[i]._role !== 'main' && blocks[i].sets > 3) { blocks[i].sets--; return true; } },
+      function () { for (var i = blocks.length - 1; i >= 0; i--) if (blocks[i]._prio && small(blocks[i]) && blocks[i].sets > 3) { blocks[i].sets--; return true; } },
+      function () { for (var i = blocks.length - 1; i >= 0; i--) if (!blocks[i]._prio && small(blocks[i]) && blocks[i].sets > 2) { blocks[i].sets--; return true; } },
+      function () { if (blocks.length <= 5) return false; for (var i = blocks.length - 1; i >= 1; i--) if (!blocks[i]._prio && small(blocks[i])) { blocks.splice(i, 1); return true; } },
+      // A second big lift for the same zone (e.g. a second chest press) goes before the big lifts lose sets.
+      function () {
+        if (blocks.length <= 5) return false;
+        for (var i = blocks.length - 1; i >= 1; i--) {
+          var b = blocks[i];
+          if (b._prio || small(b) || b._role === 'main') continue;
+          for (var j = 0; j < i; j++) if (blocks[j]._tag === b._tag && !small(blocks[j])) { blocks.splice(i, 1); return true; }
+        }
+      },
+      function () { for (var i = blocks.length - 1; i >= 1; i--) if (!blocks[i]._prio && blocks[i]._role !== 'main' && blocks[i].sets > 2) { blocks[i].sets--; return true; } },
+      function () { if (blocks.length <= 4) return false; for (var i = blocks.length - 1; i >= 1; i--) if (!blocks[i]._prio) { blocks.splice(i, 1); return true; } },
+      function () { for (var i = blocks.length - 1; i >= 0; i--) if (blocks[i]._prio && blocks[i].sets > 2) { blocks[i].sets--; return true; } }
+    ];
+    var guard = 0;
+    while (estMinutes(blocks) > budget && guard++ < 60) {
+      var cut = false;
+      for (var k = 0; k < steps.length && !cut; k++) cut = !!steps[k]();
+      if (!cut) break;
+    }
+    // Time left over: one more set where it matters most, as long as it still fits.
+    blocks.forEach(function (b) {
+      if (b._prio && b.sets < 4) { b.sets++; if (estMinutes(blocks) > budget) b.sets--; }
+    });
+    blocks.forEach(function (b) { delete b._opt; delete b._prio; delete b._role; delete b._tag; });
+
+    var focusCount = {};
+    blocks.forEach(function (b) { ((exLib()[b.ex] || {}).primary || []).forEach(function (m) { focusCount[m] = (focusCount[m] || 0) + b.sets; }); });
+    var focus = Object.keys(focusCount).sort(function (x, y) { return focusCount[y] - focusCount[x]; }).slice(0, 4);
+    var first = blocks[0] ? (exLib()[blocks[0].ex] || {}).name || '' : '';
+    var warm = tpl.kind === 'lower'
+      ? ['5 min de bicicleta o caminadora inclinada', '10 sentadillas con tu peso y 10 balanceos de pierna por lado', 'Primer ejercicio: 2 series ligeras (cerca del 50% y el 70% del peso de trabajo)']
+      : ['5 min de elíptica o bicicleta suave', 'Rotación externa de hombro con banda o polea liviana: 2 × 12', (first ? first + ': ' : 'Primer ejercicio: ') + '2 series ligeras (cerca del 50% y el 70% del peso de trabajo)'];
+    var cool = tpl.kind === 'lower'
+      ? ['Estira cuádriceps y femoral: 2 × 20 s por lado']
+      : ['2 min caminando suave', 'Estira pecho y espalda: 2 × 20 s'];
+    if (ctx.goal === 'grasa') cool.unshift('10–15 min de caminadora inclinada a un ritmo que te deje hablar');
+    return {
+      id: SESSION_ID[key], title: tpl.title, kind: 'gym', focus: focus, durationMin: Math.round(Math.min(estMinutes(blocks), ctx.minutes) / 5) * 5,
+      when: ctx.time, warmup: warm, blocks: blocks, cooldown: cool, notes: sessionNote(key, ctx)
+    };
+  }
+  function sessionNote(key, ctx) {
+    var g = { musculo: 'Busca llegar al tope del rango con buena técnica: así sabes cuándo subir.', atletico: 'Pesas para el músculo y tu propio peso para moverte bien. Abdomen en cada sesión.', grasa: 'Descansos cortos y ritmo constante, sin sacrificar la técnica.', fuerza: 'Lo pesado va primero, con descansos largos. La técnica manda.' }[ctx.goal];
+    var f = ctx.focus.length ? ' Prioridad: ' + listJoin(ctx.focus.map(function (x) { return FOCUS[x].toLowerCase(); })) + '.' : '';
+    return g + f;
+  }
+
+  function lightSession(ctx) {
+    var ids = ['prensa', 'press-maquina-pecho', 'jalon-pecho', 'elevaciones-laterales'].filter(function (id) { return allowed(id, ctx); });
+    return {
+      id: 'ligero', title: 'Sesión ligera', kind: 'gym', focus: ['quads', 'chest', 'lats', 'side-delts'], durationMin: 30, when: ctx.time,
+      warmup: ['5 min de elíptica o bicicleta suave', '10 círculos de brazos hacia adelante y 10 hacia atrás'],
+      blocks: ids.map(function (id) {
+        var e = exLib()[id] || {};
+        return { ex: id, sets: 2, reps: id === 'elevaciones-laterales' ? [12, 15] : [10, 12], rir: 4, restSec: id === 'elevaciones-laterales' ? 60 : 90, startKg: startKgFor(id, ctx), superset: null, _l: e.load };
+      }).map(function (b) { delete b._l; return b; }),
+      cooldown: ['Estira suave lo que trabajaste'],
+      notes: 'A dos días de tu meta: mueves todo el cuerpo y no generas cansancio. Pocas series, 4 repeticiones en reserva y el mismo peso de la última vez o menos.'
+    };
+  }
+  function pumpSession(ctx) {
+    var want = ['flexiones'];
+    var f = ctx.focus;
+    if (!f.length || f.indexOf('brazos') >= 0) want.push('curl-mancuernas-alterno', 'extension-polea-cuerda');
+    if (!f.length || f.indexOf('hombros') >= 0 || f.indexOf('pecho') >= 0) want.push('elevaciones-laterales');
+    if (f.indexOf('pecho') >= 0) want.push('aperturas-cable');
+    if (f.indexOf('espalda') >= 0) want.push('remo-mancuerna');
+    if (!f.length || f.indexOf('brazos') >= 0) want.push('curl-martillo');
+    ['curl-mancuernas-alterno', 'elevaciones-laterales', 'extension-polea-cuerda', 'curl-martillo', 'aperturas-cable', 'remo-mancuerna', 'curl-cable', 'pec-deck']
+      .forEach(function (id) { if (want.indexOf(id) < 0) want.push(id); });
+    var blocks = [];
+    want.forEach(function (id) {
+      if (!allowed(id, ctx) || blocks.length >= 5) return;
+      var base = startKgFor(id, ctx);
+      var b = { ex: id, sets: blocks.length < 3 ? 3 : 2, reps: id === 'elevaciones-laterales' ? [15, 20] : [12, 15], rir: 3, restSec: 45, startKg: base == null ? null : roundLoad(base * 0.75, (exLib()[id] || {}).load), superset: null };
+      if (id === 'flexiones') { b.startKg = null; b.note = 'Con las manos en un banco o una mesa firme, no en el piso: así quedan lejos del fallo.'; }
+      blocks.push(b);
+    });
+    return {
+      id: 'bombeo', title: 'Bombeo del día', kind: 'pump', focus: ['chest', 'biceps', 'triceps', 'side-delts'], durationMin: 25,
+      warmup: ['3 min: círculos de brazos, 10 flexiones fáciles con las manos en una mesa o banco y 15 curls con muy poco peso'],
+      blocks: blocks,
+      cooldown: ['Nada de estiramientos largos: quieres conservar el bombeo'],
+      notes: 'Hazlo 1–2 h antes de salir. Ligero, muchas repeticiones y descansos cortos: buscas llenar el músculo, no cansarlo. Nada de fallo ni pesos nuevos.'
+    };
+  }
+  function swimSessions(ctx) {
+    var src = (W.APP_DATA && W.APP_DATA.program && W.APP_DATA.program.sessions) || {};
+    var out = {};
+    ['natacion-suave', 'natacion-tecnica'].forEach(function (id) {
+      if (!src[id]) return;
+      var s = clone(src[id]);
+      s.when = ctx.time;
+      out[id] = s;
+    });
+    return out;
+  }
+  var REST = { id: 'descanso', title: 'Descanso', kind: 'rest', focus: [], durationMin: 0, blocks: [], notes: 'Descanso de verdad: camina, come bien y duerme 7–9 h. Hoy el músculo se recupera y crece.' };
+
+  // ---------------------------------------------------------------------------
+  // Program
+  // ---------------------------------------------------------------------------
+  var DELOAD = { setsFactor: 0.6, loadFactor: 0.9, note: 'Semana de descarga: mismos ejercicios, cerca del 60% de las series y el 90% del peso, con 3 repeticiones en reserva. El cuerpo asimila lo entrenado y vuelves con más fuerza.' };
+
+  function rules(ctx) {
+    var r = [
+      'Doble progresión: cada ejercicio tiene un rango, por ejemplo 8–12. Repite el mismo peso hasta que TODAS las series lleguen al número alto con el RIR indicado. La siguiente vez sube el mínimo: barra +2,5 kg en total, mancuernas +2 kg, máquinas y también jalón y remo en polea +5 kg (la siguiente placa), poleas de un brazo, cuerda y aperturas +2,5 kg. Con el peso nuevo vuelves a la parte baja del rango y empiezas a subir otra vez.',
+      'Ejemplo: press con mancuernas 3 × 8–12 con 10 kg. Hoy haces 12, 11 y 10: repites 10 kg. La próxima haces 12, 12 y 12: sube a 12 kg y apunta a 8 o más en cada serie.',
+      'RIR significa repeticiones en reserva: las que todavía podías hacer con buena técnica cuando paraste. RIR 2 = terminaste y te quedaban 2. RIR 0 es el fallo: no lo buscamos, y nunca en el press de banca.',
+      'Semana 1: suma 1 al RIR que dice cada ejercicio mientras encuentras tus pesos. Desde la semana 2, usa el RIR tal cual.',
+      'Las mancuernas saltan de 2 en 2 kg y eso es mucho con poco peso. Si al subir no llegas al mínimo del rango, haz la primera serie con el peso nuevo y las demás con el anterior; en 1–2 sesiones lo dominas.',
+      'Baja el peso un 10% si dos sesiones seguidas no llegas al mínimo del rango, si la técnica se rompe (balanceo, rebote, recorrido corto) o si duele una articulación. El ardor del músculo es normal; el dolor punzante no. Si un ejercicio molesta, cámbialo por su alternativa.',
+      '¿Perdiste un día? Sigue con la sesión que toca hoy, como dice el calendario. No juntes dos sesiones en una ni entrenes doble al día siguiente.',
+      'Si dormiste muy mal o llegas sin energía, haz la sesión con el peso de la última vez y sin buscar récords. Cumplir también es progresar.',
+      'Calentamiento: 2 series ligeras del primer ejercicio (cerca del 50% y el 70% del peso de trabajo). No cuentan como series efectivas.',
+      ctx.goal === 'fuerza'
+        ? 'Descansos: 2:30–3 min en los ejercicios grandes y 60–90 s en los de aislamiento. Para la fuerza, descansar completo es parte del entreno.'
+        : 'Descansos: 2–2:30 min en los ejercicios grandes (press, remo, jalón, prensa) y 60–90 s en los de aislamiento. Descansar menos no da más músculo.',
+      'Tempo: sube con control y baja en 2–3 segundos, con el recorrido completo.',
+      'Los números de máquinas y poleas cambian entre gimnasios: el peso sugerido es solo un punto de partida. Si tu gimnasio usa libras: 5 lb ≈ 2,3 kg, 10 lb ≈ 4,5 kg, 20 lb ≈ 9 kg.',
+      'Cada 4.ª semana es de descarga (60% de las series, 90% del peso). Después retomas los pesos de antes y sigues subiendo.'
+    ];
+    if (ctx.goal === 'atletico') r.push('Dominadas asistidas: el número es la ayuda. Cuando completes todas las repeticiones, baja 5 kg de ayuda. La meta es llegar a hacerlas con tu propio peso.');
+    return r;
+  }
+  function tips(ctx) {
+    var t = [
+      'Duerme 7–9 horas: el músculo se construye mientras descansas.',
+      'Proteína en cada comida: huevo, pollo, carne, atún, lácteos o fríjoles con arroz.',
+      'Técnica primero: el peso sube solo cuando el movimiento sale limpio.',
+      'Anota cada serie, peso y repeticiones. Sin registro no sabes cuándo subir.',
+      'Baja el peso en 2–3 segundos: la bajada controlada también construye músculo.',
+      'Calienta siempre: 5 min de cardio suave y 2 series ligeras del primer ejercicio.',
+      'Ardor en el músculo, sí. Dolor en la articulación, no: cambia el ejercicio por su alternativa.',
+      'El dolor muscular del día siguiente no mide qué tan bueno fue el entreno. Tu registro sí.',
+      'Lleva tu botella al gym y toma agua normal durante el día.',
+      'Pésate cada lunes al levantarte, en la misma báscula: un día suelto no dice nada, la tendencia sí.',
+      'Constancia antes que intensidad: semanas completas bien hechas valen más que un día heroico.'
+    ];
+    if (ctx.time === '19:30') t.push('Entrenas de noche: después del gym come proteína con carbohidratos y apaga pantallas 30 min antes de dormir.');
+    if (ctx.time === '06:00') t.push('Entrenas temprano: come algo ligero antes (un banano o pan) y desayuna bien después.');
+    if (ctx.surplus > 0) t.push('Para crecer necesitas comer más de lo que gastas. Si en 10–14 días la báscula no sube, suma ~200 kcal al día.');
+    if (ctx.surplus < 0) t.push('Para bajar grasa comes un poco menos de lo que gastas, pero la proteína se queda alta: así conservas el músculo.');
+    if (ctx.goal === 'atletico') t.push('Un físico atlético se ve por el conjunto: hombros, espalda, brazos y abdomen. Ninguna zona sola hace el cambio.');
+    if (ctx.goal === 'fuerza') t.push('En los ejercicios pesados, la última repetición debe salir limpia. Si se deforma, esa no cuenta.');
+    if (ctx.swim !== 'no') t.push('La natación es para soltar y recuperar, no para agotarte. Máximo 6 de 10.');
+    if (ctx.focus.indexOf('hombros') >= 0) t.push('Laterales con poco peso y técnica limpia: así se ven los hombros más anchos.');
+    if (ctx.focus.indexOf('brazos') >= 0 || ctx.focus.indexOf('pecho') >= 0) t.push('Mide brazo y pecho cada lunes en la mañana, siempre en el mismo punto.');
+    t.push('Los primeros cambios se notan en 3–4 semanas: más fuerza y el músculo más lleno. El cambio grande llega con meses de constancia.');
+    return t;
+  }
+
+  function generate(answers, today) {
+    var a = clone(answers) || {};
+    if (!isYmd(today)) throw new Error('generate: today must be YYYY-MM-DD');
+    if (missing(a)) throw new Error('generate: incomplete answers (' + missing(a) + ')');
+    var days = a.days.map(Number).filter(function (d) { return d >= 1 && d <= 7; })
+      .filter(function (d, i, arr) { return arr.indexOf(d) === i; }).sort(function (x, y) { return x - y; });
+    var weightKg = +a.weightKg > 30 && +a.weightKg < 250 ? +a.weightKg : null;
+    var ctx = {
+      goal: a.goal, body: a.body, focus: a.focus.filter(function (f) { return FOCUS[f]; }).slice(0, 3),
+      exp: a.experience, time: a.time, minutes: a.minutes, swim: a.swim,
+      injuries: a.injuries.filter(function (x) { return INJURY_AVOID[x]; }), weightKg: weightKg
+    };
+    var kcal = kcalTable(ctx.goal, ctx.body);
+    ctx.surplus = kcal.dir;
+
+    // Goal date: the person's own (2 weeks to 6 months out), or a first checkpoint 8 weeks from today.
+    var range = targetRange(today);
+    var event = !!(a.target && a.target.has && isYmd(a.target.date) && a.target.date >= range.min && a.target.date <= range.max);
+    var goalDate = event ? a.target.date : addDays(today, 56);
+    var goalName = event ? String(a.target.name || '').trim().slice(0, 40) : '';
+
+    // Weekly template
+    var split = SPLITS[days.length];
+    var sessions = { descanso: clone(REST) };
+    var week = {};
+    split.keys.forEach(function (key, i) {
+      var s = buildGymSession(key, ctx);
+      sessions[s.id] = s;
+      week[String(days[i])] = [s.id];
+    });
+    var swims = ctx.swim !== 'no' ? swimSessions(ctx) : {};
+    Object.keys(swims).forEach(function (id) { sessions[id] = swims[id]; });
+    var free = [1, 2, 3, 4, 5, 6, 7].filter(function (d) { return days.indexOf(d) < 0; });
+    // Swims go on free days, weekend first.
+    var freeByPref = free.slice().sort(function (x, y) { return (y >= 6 ? 1 : 0) - (x >= 6 ? 1 : 0) || x - y; });
+    free.forEach(function (d) { week[String(d)] = ['descanso']; });
+    if (swims['natacion-suave'] && freeByPref.length) week[String(freeByPref[0])] = ['natacion-suave'];
+    if (ctx.swim === 'bien' && swims['natacion-tecnica'] && freeByPref.length > 1) week[String(freeByPref[1])] = ['descanso', 'natacion-tecnica'];
+
+    // Phase 1 calendar: from today to the Sunday after the goal (phase 2 starts the Monday after).
+    var p2start = addDays(mondayOf(goalDate), 7);
+    var week1 = isoDow(today) >= 5 ? addDays(mondayOf(today), 7) : mondayOf(today);
+    var weekNo = function (d) { return Math.max(1, Math.floor(diffDays(mondayOf(d), week1) / 7) + 1); };
+    var totalWeeks = weekNo(addDays(p2start, -1));
+    var calendar = [];
+    var lastHard = null;
+    if (event) {
+      for (var k = 3; k <= 6; k++) { var dd = addDays(goalDate, -k); if (dd >= today && (week[String(isoDow(dd))] || []).some(function (sid) { return sessions[sid] && sessions[sid].kind === 'gym'; })) { lastHard = dd; break; } }
+      sessions.ligero = lightSession(ctx);
+      sessions.bombeo = pumpSession(ctx);
+    }
+    var firstGymNoted = false;
+    for (var d = today; d < p2start; d = addDays(d, 1)) {
+      var wk = weekNo(d);
+      var c = { date: d, sessions: (week[String(isoDow(d))] || ['descanso']).slice(), label: 'Semana ' + wk };
+      var deloadWeek = totalWeeks >= 7 && wk % 4 === 0 && wk <= totalWeeks - 2;
+      if (deloadWeek) {
+        c.deload = true;
+        if (isoDow(d) === 1) c.note = DELOAD.note;
+      }
+      if (d === today && !c.sessions.some(function (sid) { return sessions[sid] && sessions[sid].kind === 'gym'; })) {
+        for (var nx = addDays(today, 1); nx < addDays(today, 8); nx = addDays(nx, 1)) {
+          if ((week[String(isoDow(nx))] || []).some(function (sid) { return sessions[sid] && sessions[sid].kind === 'gym'; })) { c.note = 'Tu plan empieza hoy. Tu primer entreno es el ' + fmtLong(nx) + ': mientras tanto, mira los ejercicios.'; break; }
+        }
+      }
+      if (!firstGymNoted && c.sessions.some(function (sid) { return sessions[sid] && sessions[sid].kind === 'gym'; })) {
+        firstGymNoted = true;
+        c.note = (d === today ? 'Día 1 de tu plan. ' : 'Tu primer entreno. ') + 'Hoy encuentras tus pesos: termina cada serie con 2–3 repeticiones en reserva y anota todo.';
+      }
+      if (event) {
+        if (d === lastHard) { c.rirMin = 2; c.note = 'Último entreno fuerte: 2 repeticiones en reserva en todo y nada de pesos nuevos arriesgados.'; }
+        if (d === addDays(goalDate, -2)) { c.sessions = ['ligero']; c.note = 'Sesión ligera: pocas series con 4 repeticiones en reserva. Hoy no se sube peso. Terminas con energía, no con cansancio.'; delete c.deload; }
+        if (d === addDays(goalDate, -1)) { c.sessions = ['descanso']; c.note = 'Descanso. Come normal con buenos carbohidratos (arroz, papa, avena), agua normal y 8 h de sueño.'; delete c.deload; }
+        if (d === goalDate) { c.sessions = ['bombeo']; c.note = '¡Llegó el día' + (goalName ? ' (' + goalName + ')' : '') + '! Mídete en la mañana y compara con el primer día. Bombeo 1–2 h antes de salir: ligero y sin fallo. Come normal, agua normal y nada de trucos. Disfrútalo.'; delete c.deload; }
+        if (d === addDays(goalDate, 1)) { c.sessions = ['descanso']; c.note = 'Descanso total. ' + (addDays(d, 1) === p2start ? 'Mañana empieza la fase 2: tu plan de largo plazo.' : 'Mañana retomas tu rutina.'); delete c.deload; }
+      } else if (d === goalDate) {
+        c.note = 'Día de control: mídete en la mañana y compara con el primer día. Tu plan sigue igual.';
+      }
+      calendar.push(c);
+    }
+
+    var program = {
+      custom: true, version: 1, createdOn: today,
+      start: today, birthday: goalDate,
+      goal: { date: goalDate, event: event, name: goalName, type: ctx.goal, focus: ctx.focus, label: GOALS[ctx.goal].label },
+      sessions: sessions, calendar: calendar,
+      phase2: {
+        start: p2start, blockWeeks: 4, deload: clone(DELOAD), week: week,
+        notes: SPLITS[days.length].name + ', ' + days.length + ' días por semana. Bloques de 4 semanas: 3 sumando peso o repeticiones y la 4.ª de descarga. Si un día no puedes, mueve la sesión al día libre más cercano; nunca juntes dos.'
+      },
+      progression: { stepKg: { barbell: 2.5, dumbbell: 2, machine: 5, cable: 2.5 }, rules: rules(ctx) },
+      tips: tips(ctx)
+    };
+    var nutrition = buildNutrition(ctx, event ? goalDate : null);
+    return { program: program, nutrition: nutrition, summary: summarize(a, ctx, program, nutrition, days, event, goalName) };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Nutrition
+  // ---------------------------------------------------------------------------
+  function kcalTable(goal, body) {
+    var T2 = {
+      musculo: { delgado: [42, 40, 45, 1], medio: [38, 36, 40, 1], grasa: [33, 31, 35, 0] },
+      atletico: { delgado: [40, 38, 43, 1], medio: [35, 33, 37, 0], grasa: [30, 28, 32, -1] },
+      grasa: { delgado: [35, 33, 37, 0], medio: [30, 28, 32, -1], grasa: [27, 25, 29, -1] },
+      fuerza: { delgado: [42, 40, 45, 1], medio: [38, 36, 40, 1], grasa: [33, 31, 35, 0] }
+    };
+    var r = T2[goal][body];
+    return { kcal: r[0], range: [r[1], r[2]], dir: r[3] };
+  }
+  var IDEAS = {
+    desayuno: ['Arepa con 2 huevos pericos y queso campesino + chocolate en leche', 'Calentado (arroz y fríjoles de ayer) con 2 huevos y arepa', 'Changua con 2 huevos, pan y una fruta', 'Avena en leche con banano + 2 huevos duros'],
+    media: ['Yogur griego con banano', 'Kumis con avena y un pandebono', '2 huevos duros y una fruta', 'Pan con queso campesino y una fruta'],
+    almuerzo: ['Pechuga a la plancha con arroz, aguacate y ensalada', 'Sobrebarriga con papa salada, arroz y ensalada', 'Lentejas con arroz, carne molida y tajadas de maduro', 'Corrientazo: sopa, arroz, fríjoles, carne o pollo, maduro y jugo'],
+    algo: ['Pan con mantequilla de maní y banano + un vaso de leche', 'Arepa con quesito + café con leche', 'Atún con galletas de soda y tomate', 'Yogur griego con granola y una fruta'],
+    pre: ['1 banano', 'Pan con bocadillo', '2 bocadillos veleños o una barrita de cereal', 'Un vaso de agua de panela con limón'],
+    post: ['Pollo o carne a la plancha con arroz o papa y ensalada', '3 huevos revueltos con arepa y queso + un vaso de leche', 'Sudado de pollo con papa y arroz', 'Atún con arroz o pasta y aguacate'],
+    cena: ['Pollo o carne a la plancha con arroz o papa y ensalada', 'Huevos revueltos con arepa y queso', 'Sudado de pollo con papa', 'Atún con arroz y aguacate']
+  };
+  var IDEAS_LIGHT = {
+    almuerzo: ['Pechuga a la plancha con arroz, mucha ensalada y aguacate', 'Carne magra con papa salada y verduras', 'Lentejas con arroz y ensalada', 'Corrientazo sin el jugo azucarado: pide más ensalada'],
+    algo: ['Yogur griego con una fruta', '2 huevos duros y una fruta', 'Atún con galletas de soda y tomate', 'Queso campesino con una fruta'],
+    cena: ['Pollo o pescado a la plancha con verduras y una porción pequeña de arroz', 'Huevos revueltos con tomate y cebolla y una arepa', 'Atún con ensalada y aguacate', 'Sudado de pollo con verduras']
+  };
+  function meal(id, time, title, proteinG, kind, note, light) {
+    var ideas = (light && IDEAS_LIGHT[kind]) || IDEAS[kind];
+    return { id: id, time: time, title: title, proteinG: proteinG, ideas: ideas.slice(), note: note };
+  }
+  function mealsFor(time, dir) {
+    var L = dir < 0;
+    var preNote = 'Carbohidrato rápido, con poca grasa y poca fibra, 30–60 min antes: no entrenas con el estómago pesado.';
+    var postNote = 'En la hora siguiente a entrenar: proteína + carbohidrato.';
+    if (time === '06:00') return [
+      meal('pre-entreno', '05:30', 'Antes de entrenar', 3, 'pre', 'Algo pequeño al levantarte. Si no te da hambre, al menos un banano.'),
+      meal('desayuno', '08:00', 'Desayuno (después del gym)', 30, 'desayuno', postNote + ' Es tu comida más importante.'),
+      meal('media-manana', '10:30', 'Media mañana', 12, 'media', 'Llévala desde la casa: es la comida que más se olvida.'),
+      meal('almuerzo', '13:00', 'Almuerzo', 35, 'almuerzo', 'Media porción de proteína grande, arroz o papa, y ensalada.', L),
+      meal('algo', '16:00', 'Algo (onces)', 15, 'algo', L ? 'Algo con proteína para no llegar con hambre a la cena.' : 'Buen momento para el batido si te cuesta comer.', L),
+      meal('cena', '19:30', 'Cena', 30, 'cena', 'Proteína y verdura; el carbohidrato según tu hambre.', L)
+    ];
+    if (time === '09:30') return [
+      meal('desayuno', '07:00', 'Desayuno', 25, 'desayuno', 'Dos horas o más antes de entrenar: completo pero no pesado.'),
+      meal('pre-entreno', '09:00', 'Antes de entrenar', 3, 'pre', preNote),
+      meal('post-entreno', '11:30', 'Después de entrenar', 25, 'post', postNote),
+      meal('almuerzo', '13:30', 'Almuerzo', 35, 'almuerzo', 'La comida más grande del día.', L),
+      meal('algo', '16:30', 'Algo (onces)', 15, 'algo', L ? 'Algo con proteína para no llegar con hambre a la cena.' : 'Buen momento para el batido si te cuesta comer.', L),
+      meal('cena', '19:30', 'Cena', 30, 'cena', 'Proteína y verdura; el carbohidrato según tu hambre.', L)
+    ];
+    if (time === '12:30') return [
+      meal('desayuno', '07:00', 'Desayuno', 25, 'desayuno', 'No te lo saltes: es la energía de tu entreno.'),
+      meal('media-manana', '10:00', 'Media mañana', 12, 'media', 'Algo con proteína y una fruta.'),
+      meal('pre-entreno', '12:00', 'Antes de entrenar', 3, 'pre', preNote),
+      meal('almuerzo', '14:00', 'Almuerzo (después del gym)', 35, 'almuerzo', postNote + ' Hoy el almuerzo hace de comida post-entreno.', L),
+      meal('algo', '16:30', 'Algo (onces)', 15, 'algo', L ? 'Algo con proteína para no llegar con hambre a la cena.' : 'Buen momento para el batido si te cuesta comer.', L),
+      meal('cena', '19:30', 'Cena', 30, 'cena', 'Proteína y verdura; el carbohidrato según tu hambre.', L)
+    ];
+    if (time === '17:00') return [
+      meal('desayuno', '07:00', 'Desayuno', 25, 'desayuno', 'Proteína desde temprano: huevo, lácteos o carne.'),
+      meal('media-manana', '10:00', 'Media mañana', 12, 'media', 'Llévala desde la casa: es la comida que más se olvida.'),
+      meal('almuerzo', '12:30', 'Almuerzo', 35, 'almuerzo', 'La comida más grande del día.', L),
+      meal('pre-entreno', '16:15', 'Antes de entrenar', 8, 'pre', preNote),
+      meal('post-entreno', '19:00', 'Comida post-entreno', 30, 'post', postNote + ' Puede ser tu cena.', L)
+    ];
+    return [
+      meal('desayuno', '07:00', 'Desayuno', 25, 'desayuno', 'No te lo saltes: si a esa hora no te da hambre, empieza por lo líquido (chocolate, café con leche o avena).'),
+      meal('media-manana', '10:00', 'Media mañana', 12, 'media', 'Llévala desde la casa: es la comida que más se olvida.'),
+      meal('almuerzo', '12:30', 'Almuerzo', 35, 'almuerzo', 'La comida más grande del día.', L),
+      meal('algo', '16:00', 'Algo (onces)', 15, 'algo', L ? 'Algo con proteína para llegar con energía al gym.' : 'Buen momento para el batido: suma calorías sin quitarte el hambre.', L),
+      meal('pre-entreno', '19:00', 'Antes de entrenar', 3, 'pre', preNote),
+      meal('post-entreno', '21:30', 'Comida post-entreno', 30, 'post', postNote + ' Aunque sea tarde, no te acuestes sin comer.', L)
+    ];
+  }
+  function buildNutrition(ctx, goalDate) {
+    var k = kcalTable(ctx.goal, ctx.body);
+    var dir = k.dir;
+    var base = (W.APP_DATA && W.APP_DATA.nutrition) || {};
+    var proteinPerKg = ctx.goal === 'atletico' || ctx.goal === 'grasa' ? 2.0 : 1.8;
+    var targets = {
+      kcalPerKg: k.kcal, kcalPerKgRange: k.range, proteinPerKg: proteinPerKg, proteinPerKgRange: [1.6, 2.2],
+      fatPerKg: dir < 0 ? 0.8 : 0.9, waterLiters: [2.5, 3.5],
+      weeklyGainKg: dir > 0 ? [0.25, 0.5] : dir < 0 ? [-0.5, -0.25] : [-0.1, 0.25],
+      weeklyGoalText: dir > 0 ? 'subir 0,25–0,5 kg por semana' : dir < 0 ? 'bajar 0,25–0,5 kg por semana' : 'mantener el peso o subir muy poco',
+      adjust: dir > 0
+        ? 'Si en 10–14 días tu peso no ha subido, suma ~200 kcal al día con un snack extra: un vaso de leche con banano o pan con mantequilla de maní. Si subes más de ~0,5 kg por semana, recorta un poco.'
+        : dir < 0
+          ? 'Si en 2 semanas tu peso no ha bajado, quita ~200 kcal al día: menos arroz o pan en la cena, o cambia los jugos por agua. Si bajas más de ~0,7 kg por semana, come un poco más: no quieres perder músculo.'
+          : 'Si en 2–3 semanas subes de cintura, recorta un poco las harinas de la noche. Si no ves cambios en fuerza, suma un snack con proteína.'
+    };
+    var checklist = [
+      { id: 'proteina-cada-comida', label: 'Proteína en cada comida' },
+      { id: 'desayuno', label: 'Desayuno' },
+      dir > 0 ? { id: 'batido-o-snack', label: 'Batido o snack extra' } : { id: 'sin-azucar', label: 'Sin gaseosa ni jugos azucarados' },
+      { id: 'pre-entreno', label: 'Algo ligero antes de entrenar' },
+      { id: 'post-entreno', label: 'Comida después de entrenar' },
+      { id: 'agua', label: '2,5 L de agua o más' },
+      { id: 'fruta-verdura', label: dir < 0 ? 'Verdura en el almuerzo y la cena' : 'Fruta y verdura (3 porciones o más)' },
+      { id: 'dormir', label: 'Dormir 7–9 horas' }
+    ];
+    var notes = dir > 0 ? [
+      '¿Te cuesta comer más? Tómate parte de las calorías en líquido: leche, kumis, batidos y jugos en leche entran más fácil que un plato grande.',
+      'Suma calorías sin agrandar el plato: 1 cucharada de aceite de oliva sobre el arroz (~120 kcal), aguacate en el almuerzo (~150 kcal), mantequilla de maní en el pan (~95 kcal por cucharada).',
+      'Come cada 3 horas, más o menos. Lleva en la maleta cosas que no se dañan: maní, banano, bocadillo, pan.'
+    ] : dir < 0 ? [
+      'Llena la mitad del plato con verdura: te llena con pocas calorías.',
+      'La proteína quita el hambre y protege el músculo: que esté en cada comida.',
+      'Lo que más suma sin que lo notes: gaseosa, jugos con azúcar, fritos y alcohol. Empieza por ahí.',
+      'No te saltes comidas para "ahorrar": llegas con hambre y comes de más en la noche.'
+    ] : [
+      'Come a horas parecidas cada día: así es más fácil cumplir la proteína.',
+      'La proteína en cada comida es lo más importante; las calorías, que se mantengan estables.'
+    ];
+    notes.push('Pésate cada lunes al levantarte, después de ir al baño y antes de desayunar, siempre en la misma báscula. Anota el peso en Progreso.');
+    notes.push('Fin de semana: cambia el horario, no la meta. Haz 4–5 comidas con proteína.');
+    var meals = mealsFor(ctx.time, dir);
+    if (dir > 0) meals.forEach(function (m) { if (m.id === 'algo') m.ideas.unshift('Batido para subir (ver receta)'); });
+    var n = {
+      targets: targets, meals: meals, checklist: checklist,
+      foods: clone(base.foods) || [],
+      shake: dir > 0 ? clone(base.shake) : null,
+      supplements: clone(base.supplements) || [],
+      peak: null, notes: notes
+    };
+    if (goalDate) {
+      var d0 = dayNum(addDays(goalDate, -2)), d1 = dayNum(addDays(goalDate, -1)), d2 = dayNum(goalDate);
+      n.peak = {
+        title: 'Del ' + d0 + ' al ' + d2,
+        items: [
+          d0 + ' y ' + d1 + ': come como siempre, con todas tus comidas. No es momento de dietas ni de cambios.',
+          'Noche del ' + d1 + ' y día ' + d2 + ': un poco más de carbohidratos (arroz, papa, arepa, fruta). El músculo guarda esa energía y se ve más firme.',
+          'Agua y sal normales, como cualquier día. Cortar agua o sal no te hace ver mejor: el músculo se ve más plano y pierdes fuerza.',
+          'Duerme bien las dos noches anteriores: 8 horas si puedes.',
+          'El ' + d2 + ' no pruebes comidas nuevas y evita las que inflan: fríjoles, garbanzos, repollo, gaseosa, mucho frito.',
+          'La noche del ' + d1 + ': poco o nada de alcohol.',
+          '1–2 horas antes del bombeo, una comida con carbohidrato y proteína: arroz con pollo, arepa con huevo o un sándwich con fruta.'
+        ]
+      };
+    }
+    return n;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Summary for the result screen
+  // ---------------------------------------------------------------------------
+  function summarize(a, ctx, program, nutrition, days, event, goalName) {
+    var split = SPLITS[days.length];
+    var weeksTo = Math.max(1, Math.round(diffDays(program.goal.date, program.start) / 7));
+    var items = [];
+    items.push({ k: 'Rutina', v: split.name + ': ' + days.length + ' días por semana, ~' + Math.max.apply(null, days.map(function (d) { var s = program.sessions[program.phase2.week[String(d)][0]]; return s ? s.durationMin : 0; })) + ' min' });
+    items.push({ k: 'Días', v: listJoin(days.map(function (d) { return WD[d - 1]; })) + ' · ' + TIMES[ctx.time].toLowerCase() + ' (' + fmtTime(ctx.time) + ')' });
+    items.push({ k: 'Prioridad', v: ctx.focus.length ? listJoin(ctx.focus.map(function (f) { return FOCUS[f].toLowerCase(); })) : 'todo el cuerpo por igual' });
+    items.push({ k: event ? 'Tu meta' : 'Primera meta', v: (event ? (goalName ? goalName + ', ' : '') : '') + fmtLong(program.goal.date) + ' (' + weeksTo + ' ' + (weeksTo === 1 ? 'semana' : 'semanas') + ')' });
+    if (ctx.swim !== 'no') items.push({ k: 'Natación', v: ctx.swim === 'bien' ? '1 sesión suave y 1 de técnica opcional' : '1 sesión suave por semana' });
+    var t = nutrition.targets;
+    if (ctx.weightKg) items.push({ k: 'Comida', v: '~' + (Math.round(ctx.weightKg * t.kcalPerKg / 50) * 50).toLocaleString('es-CO') + ' kcal y ' + Math.round(ctx.weightKg * t.proteinPerKg) + ' g de proteína al día' });
+    else items.push({ k: 'Comida', v: 'Escribe tu peso en el perfil y calculo tus calorías y proteína' });
+    if (ctx.injuries.length) items.push({ k: 'Cuidado', v: 'Quité los ejercicios que suelen molestar en ' + listJoin(ctx.injuries.map(function (x) { return { hombro: 'el hombro', rodilla: 'la rodilla', espalda: 'la espalda baja', codo: 'el codo y la muñeca' }[x]; })) });
+    var weekRows = [1, 2, 3, 4, 5, 6, 7].map(function (d) {
+      var ids = program.phase2.week[String(d)] || ['descanso'];
+      var titles = ids.map(function (id) { var s = program.sessions[id]; return s ? s.title : id; });
+      return { day: WDL[d - 1], text: titles.join(' + '), rest: ids.length === 1 && ids[0] === 'descanso' };
+    });
+    var why = {
+      musculo: 'Volumen moderado, rangos de 8 a 15 repeticiones y subir de peso de a poco: lo que más hace crecer el músculo.',
+      atletico: 'Pesas para el músculo, ejercicios con tu propio peso (dominadas, fondos, flexiones) y abdomen en cada sesión. Con la comida justa para verte marcado sin perder tamaño.',
+      grasa: 'Pesas para conservar el músculo, descansos más cortos y un poco de cardio al final. La grasa se va con la comida; el entreno decide que lo que pierdas sea grasa.',
+      fuerza: 'Los ejercicios grandes van primero, con pocas repeticiones y descansos largos. Lo demás construye el músculo que sostiene esa fuerza.'
+    }[ctx.goal];
+    return { headline: GOALS[ctx.goal].label, why: why, items: items, week: weekRows };
+  }
+
+  W.Coach = {
+    QUESTIONS: QUESTIONS, GOALS: GOALS, FOCUS: FOCUS, TIMES: TIMES,
+    missing: missing, targetRange: targetRange, generate: generate,
+    _internal: { addDays: addDays, isoDow: isoDow, estMinutes: estMinutes, PAT: PAT, T: T }
+  };
+})();
+
+</script>
+<script>
 /* src/app.js */
 /* Bía — app logic (vanilla JS, no libraries).
    Reads window.APP_DATA (program, nutrition, exercises) and window.Rig (exercise figure engine).
@@ -5881,8 +6663,17 @@ window.Rig = Rig;
   // Data access (guarded: other files may be missing or partial)
   // ---------------------------------------------------------------------------
   function DATA() { return W.APP_DATA || {}; }
-  function prog() { var p = DATA().program; return p && typeof p === 'object' ? p : null; }
-  function nutri() { var n = DATA().nutrition; return n && typeof n === 'object' ? n : null; }
+  /** A personal plan made with the test (src/coach.js), stored in the profile doc. Without one, the built-in plan. */
+  function customPlan() {
+    var me = typeof store !== 'undefined' && store && store.profile ? store.profile.me : null;
+    var cp = me && me.plan;
+    return cp && typeof cp === 'object' && cp.program && typeof cp.program === 'object' && cp.program.custom ? cp : null;
+  }
+  function prog() { var cp = customPlan(); if (cp) return cp.program; var p = DATA().program; return p && typeof p === 'object' ? p : null; }
+  function nutri() {
+    var cp = customPlan(); if (cp && cp.nutrition && typeof cp.nutrition === 'object') return cp.nutrition;
+    var n = DATA().nutrition; return n && typeof n === 'object' ? n : null;
+  }
   function exs() { var e = DATA().exercises; return e && typeof e === 'object' ? e : {}; }
   function exById(id) { return exs()[id] || null; }
   function START() { var p = prog(); return (p && isYmd(p.start)) ? p.start : '2026-11-27'; }
@@ -5890,6 +6681,15 @@ window.Rig = Rig;
   function P2() { var p = prog(); return p && p.phase2 && typeof p.phase2 === 'object' ? p.phase2 : null; }
   function P2START() { var p2 = P2(); return p2 && isYmd(p2.start) ? p2.start : '2026-12-21'; }
   function session(id) { var p = prog(); return (p && p.sessions && p.sessions[id]) || null; }
+  /** How the plan names its goal day: "el 19" in the built-in plan, "tu meta" in a plan made with the test. */
+  function GOAL() {
+    var p = prog(), g = p && p.goal && typeof p.goal === 'object' ? p.goal : null;
+    var d = String(dParts(BDAY()).d);
+    if (!g) return { custom: false, event: true, num: d, el: 'el ' + d, al: 'al ' + d, del: 'del ' + d, name: '' };
+    var ev = g.event !== false;
+    return { custom: true, event: ev, num: d, name: str(g.name),
+      el: ev ? 'tu meta' : 'tu primera meta', al: ev ? 'a tu meta' : 'a tu primera meta', del: ev ? 'de tu meta' : 'de tu primera meta' };
+  }
   function exName(id) { var e = exById(id); return (e && e.name) || prettify(id); }
 
   var MUSCLE_ES = {
@@ -5947,6 +6747,7 @@ window.Rig = Rig;
       out.label = str(c.label);
       out.note = str(c.note);
       if (isNum(c.rirMin)) out.rirMin = c.rirMin;
+      if (c.deload === true) out.deload = true;
       return out;
     }
     var p2 = P2();
@@ -7106,7 +7907,7 @@ window.Rig = Rig;
   // ---------------------------------------------------------------------------
   // Router
   // ---------------------------------------------------------------------------
-  var ROUTES = ['hoy', 'plan', 'ejercicios', 'progreso', 'comida', 'perfil', 'lab', 'entreno'];
+  var ROUTES = ['hoy', 'plan', 'ejercicios', 'progreso', 'comida', 'perfil', 'lab', 'entreno', 'test'];
   function parseRoute() {
     var h = '';
     try { h = decodeURIComponent((W.location.hash || '').replace(/^#/, '')); } catch (e) { h = ''; }
@@ -7163,8 +7964,11 @@ window.Rig = Rig;
     setChrome();
     var view = $('#view');
     var html = '';
+    var onTest = route.name === 'test' || (route.name !== 'lab' && route.name !== 'entreno' && needsWelcome());
+    document.body.classList.toggle('is-test', onTest);
     try {
-      switch (route.name) {
+      if (onTest) html = viewTest();
+      else switch (route.name) {
         case 'plan': html = viewPlan(); break;
         case 'ejercicios': html = viewExercises(); break;
         case 'ej': html = viewExercise(route.id); break;
@@ -7195,6 +7999,7 @@ window.Rig = Rig;
 
   function afterRender(r, sameRoute) {
     if (r.name === 'entreno') afterWorkoutRender();
+    if (document.body.classList.contains('is-test')) afterTestRender();
     if (r.name === 'plan' && !sameRoute) {
       var t = $('.plan-day.is-today');
       if (t) setTimeout(function () {
@@ -7228,9 +8033,10 @@ window.Rig = Rig;
     var st = streak();
     var tot = phase1Totals();
     var p1w = phase1Weeks();
-    var badge = '<span class="lane-badge">Carril <b>19</b></span>';
+    var G = GOAL();
+    var badge = '<span class="lane-badge">Carril <b>' + esc(G.num) + '</b></span>';
 
-    if (t === bday) {
+    if (t === bday && G.event) {
       var pumpSid = planFor(t).sessions.filter(isTrainingSession)[0];
       var ps = pumpSid ? session(pumpSid) : null;
       var pumpLog = pumpSid ? getLog(t, pumpSid) : null;
@@ -7238,9 +8044,9 @@ window.Rig = Rig;
         ? '<p class="board-note"><strong>Bombeo hecho.</strong> Ahora come bien y disfruta tu día.</p>'
         : '<button type="button" class="btn btn-primary btn-lg btn-block" data-action="start" data-sid="' + esc(pumpSid) + '">' +
           ic('bolt') + (logStatus(pumpLog) === 'live' ? 'Seguir con el bombeo' : 'Empezar ' + esc(ps ? ps.title.toLowerCase() : 'el bombeo')) + '</button>';
-      return '<section class="board" aria-label="Hoy es el 19">' +
-        '<div class="board-top"><span class="eyebrow">Sábado 19 de diciembre</span>' + badge + '</div>' +
-        '<div class="board-main"><span class="board-num">19</span><div class="board-unit"><svg class="board-laurel" aria-hidden="true"><use href="#laurel"/></svg><strong>Hoy es<br>el día</strong>' +
+      return '<section class="board" aria-label="Hoy es ' + (G.custom ? 'el día de tu meta' : G.el) + '">' +
+        '<div class="board-top"><span class="eyebrow">' + esc(cap(fmtDayLong(bday))) + '</span>' + badge + '</div>' +
+        '<div class="board-main"><span class="board-num">' + esc(G.num) + '</span><div class="board-unit"><svg class="board-laurel" aria-hidden="true"><use href="#laurel"/></svg><strong>Hoy es<br>el día</strong>' +
         '<span>Llegaste. Bombeo suave, buena comida y a disfrutarlo.</span></div></div>' +
         '<div class="rope" style="--p:100%" aria-hidden="true"><i class="rope-fill"></i></div>' +
         pumpBtn +
@@ -7257,14 +8063,16 @@ window.Rig = Rig;
       var pct = t < start ? 0 : Math.round(dayIdx / total * 100);
       var plan = planFor(t);
       var wk = /semana\s*(\d+)/i.exec(plan.label || '');
-      var unit = left === 1 ? 'día' : 'días';
-      var lead = left === 1 ? 'Mañana es el 19.' : 'para el sábado 19 de diciembre.';
+      var big = left, unit = left === 1 ? 'día' : 'días';
+      if (left > 99) { big = Math.ceil(left / 7); unit = 'semanas'; }
+      var lead = left === 1 ? 'Mañana es ' + (G.custom ? 'el día' : G.el) + '.'
+        : (G.custom && !G.event ? 'para tu primera meta, el ' : 'para el ') + fmtDayLong(bday) + (G.name ? ' · ' + G.name : '') + '.';
       var note = '';
-      return '<section class="board" aria-label="Cuenta regresiva al 19">' +
+      return '<section class="board" aria-label="Cuenta regresiva ' + G.al + '">' +
         '<div class="board-top"><span class="eyebrow">' + (left === 1 ? 'Falta' : 'Faltan') + '</span>' + badge + '</div>' +
-        '<div class="board-main"><span class="board-num">' + left + '</span><div class="board-unit"><strong>' + unit + '</strong>' +
-        '<span>' + lead + '</span></div></div>' +
-        '<div class="rope" style="--p:' + pct + '%" role="progressbar" aria-label="Avance hacia el 19" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i class="rope-fill"></i></div>' +
+        '<div class="board-main"><span class="board-num">' + big + '</span><div class="board-unit"><strong>' + unit + '</strong>' +
+        '<span>' + esc(lead) + '</span></div></div>' +
+        '<div class="rope" style="--p:' + pct + '%" role="progressbar" aria-label="Avance hacia ' + G.el + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i class="rope-fill"></i></div>' +
         '<div class="rope-labels"><span>' + esc(fmtShort(start)) + '</span><span>' + (t < start ? 'Aún no empieza' : 'Día ' + dayIdx + ' de ' + total) + '</span><span>' + esc(fmtShort(bday)) + '</span></div>' +
         note +
         '<dl class="board-stats">' +
@@ -7277,10 +8085,10 @@ window.Rig = Rig;
     // After the 19th
     var p = planFor(t);
     if (p.phase !== 'p2') {
-      return '<section class="board" aria-label="Después del 19">' +
-        '<div class="board-top"><span class="eyebrow">Fase 1 completa</span>' + badge + '</div>' +
+      return '<section class="board" aria-label="Después ' + G.del + '">' +
+        '<div class="board-top"><span class="eyebrow">' + (G.custom ? (G.event ? 'Meta cumplida' : 'Primera meta cumplida') : 'Fase 1 completa') + '</span>' + badge + '</div>' +
         '<div class="board-main"><span class="board-num is-small">' + tot.done + '</span><div class="board-unit"><strong>sesiones</strong>' +
-        '<span>hechas rumbo al 19. La fase 2 empieza el ' + esc(fmtDay(P2START())) + '.</span></div></div>' +
+        '<span>hechas rumbo ' + G.al + '. La fase 2 empieza el ' + esc(fmtDay(P2START())) + '.</span></div></div>' +
         '<hr class="rope-divider">' +
         '<dl class="board-stats"><div><dt>Plan</dt><dd>' + tot.done + '<small>/' + tot.planned + '</small></dd></div>' +
         '<div><dt>Racha</dt><dd>' + st + '</dd></div><div><dt>Fase 2</dt><dd>' + esc(fmtShort(P2START())) + '</dd></div></dl></section>';
@@ -7304,7 +8112,7 @@ window.Rig = Rig;
       '<div class="rope-labels"><span>Bloque ' + p.blockNo + '</span><span>' + (p.deload ? 'Descarga' : 'Semana ' + p.blockWeek + '/' + bw) + '</span></div>' +
       '<dl class="board-stats"><div><dt>Esta semana</dt><dd>' + weekDone + '<small>/' + weekPlanned + '</small></dd></div>' +
       '<div><dt>Racha</dt><dd>' + st + '<small> ' + plural(st, 'día', 'días') + '</small></dd></div>' +
-      '<div><dt>Desde el 19</dt><dd>' + diffDays(t, bday) + '<small> d</small></dd></div></dl></section>';
+      '<div><dt>' + (G.custom ? 'Desde tu meta' : 'Desde el 19') + '</dt><dd>' + diffDays(t, bday) + '<small> d</small></dd></div></dl></section>';
   }
 
   function focusChips(s, max) {
@@ -7438,7 +8246,7 @@ window.Rig = Rig;
     } else if (!plan.sessions.length) {
       cards.push('<div class="empty">No hay sesión planeada para hoy.</div>');
     } else {
-      var isBday = TODAY === BDAY();
+      var isBday = TODAY === BDAY() && GOAL().event;
       plan.sessions.forEach(function (sid) {
         // On the 19th the scoreboard carries the start button; the card stays as a quiet preview.
         var onBoard = isBday && isTrainingSession(sid) && sid === plan.sessions.filter(isTrainingSession)[0];
@@ -8359,31 +9167,50 @@ window.Rig = Rig;
 
   function viewPlan() {
     var p = prog();
+    var G = GOAL();
     var out = [];
+    var bwk = (P2() && P2().blockWeeks) || 4;
     out.push('<header class="page-head"><p class="eyebrow">Tu calendario</p><h1 class="h-page">Plan</h1>' +
-      '<p class="lead">Fase 1: tres semanas rumbo al 19. Después sigue la fase 2, en bloques de ' + ((P2() && P2().blockWeeks) || 4) + ' semanas con una de descarga.</p></header>');
+      '<p class="lead">' + (G.custom ? 'Fase 1: ' + phase1Weeks() + ' semanas rumbo ' + G.al + '.' : 'Fase 1: tres semanas rumbo al 19.') +
+      ' Después sigue la fase 2, en bloques de ' + bwk + ' semanas con una de descarga.</p></header>');
     if (!p) { out.push('<div class="empty">El plan se está cargando.</div>'); return out.join(''); }
 
     // Phase 1: consecutive calendar entries grouped by label
     // The last stretch (two days before the 19th through the end of phase 1) is its own group: "El 19".
     var groups = [];
-    var finalFrom = addDays(BDAY(), -2);
+    var finalLabel = G.custom ? 'Tu meta' : 'El 19';
+    var finalFrom = G.event ? addDays(BDAY(), -2) : '9999-12-31';
     calList().forEach(function (c) {
-      var label = c.date >= finalFrom ? 'El 19' : (str(c.label) || ('Semana del ' + fmtShort(mondayOf(c.date))));
+      var label = c.date >= finalFrom ? finalLabel : (str(c.label) || ('Semana del ' + fmtShort(mondayOf(c.date))));
       var g = groups[groups.length - 1];
       if (g && g.label === label) g.days.push(c.date);
       else groups.push({ label: label, days: [c.date] });
     });
     var p1Done = TODAY > lastCalDate();
-    var p1 = groups.map(function (g) {
+    var groupHTML = function (g) {
       var sub = fmtShort(g.days[0]) + (g.days.length > 1 ? ' – ' + fmtShort(g.days[g.days.length - 1]) : '');
-      if (g.label === 'El 19') sub += ' · ligero, descanso y bombeo';
-      return weekBlock(g.label, sub, g.days);
-    }).join('');
-    var p1Head = '<div class="phase-head"><span class="eyebrow">Fase 1</span><h2 class="h-sec">Hasta el 19</h2></div>';
+      if (g.label === finalLabel) sub += ' · ligero, descanso y bombeo';
+      return weekBlock(g.label, sub, g.days, g.days.some(function (d) { return planFor(d).deload; }) ? '<span class="status is-warn">Descarga</span>' : '');
+    };
+    var p1;
+    if (G.custom && !p1Done) {
+      // A personal plan can be months long: past weeks fold away, and only the next weeks (plus the goal) are listed.
+      var curMon = mondayOf(TODAY);
+      var past = groups.filter(function (g) { return g.days[g.days.length - 1] < curMon; });
+      var next = groups.filter(function (g) { return g.days[g.days.length - 1] >= curMon; });
+      var last = next.length && next[next.length - 1].label === finalLabel ? next.pop() : null;
+      var more = Math.max(0, next.length - 4);
+      p1 = (past.length ? '<details class="fold"><summary>Semanas anteriores · ' + past.length + ic('chevD') + '</summary><div class="fold-body stack-lg">' + past.map(groupHTML).join('') + '</div></details>' : '') +
+        next.slice(0, 4).map(groupHTML).join('') +
+        (more ? '<p class="small muted">… y ' + more + ' ' + plural(more, 'semana', 'semanas') + ' más con la misma rutina.</p>' : '') +
+        (last ? groupHTML(last) : '');
+    } else {
+      p1 = groups.map(groupHTML).join('');
+    }
+    var p1Head = '<div class="phase-head"><span class="eyebrow">Fase 1</span><h2 class="h-sec">' + (G.custom ? (G.event ? 'Hasta tu meta' : 'Hasta tu primera meta') : 'Hasta el 19') + '</h2></div>';
     if (p1Done) {
       var t = phase1Totals();
-      out.push('<details class="fold"><summary><span>Fase 1 · rumbo al 19 <span class="faint small">(' + t.done + '/' + t.planned + ' sesiones)</span></span>' + ic('chevD') + '</summary><div class="fold-body stack-lg">' + p1 + '</div></details>');
+      out.push('<details class="fold"><summary><span>Fase 1 · rumbo ' + G.al + ' <span class="faint small">(' + t.done + '/' + t.planned + ' sesiones)</span></span>' + ic('chevD') + '</summary><div class="fold-body stack-lg">' + p1 + '</div></details>');
     } else {
       out.push('<section class="stack-lg">' + p1Head + p1 + '</section>');
     }
@@ -8690,7 +9517,7 @@ window.Rig = Rig;
       var dd = diffDays(last.date, first.date);
       var delta = last.v - first.v;
       trend = '<p class="small muted num">' + (delta >= 0 ? '+' : '−') + fmtKg(Math.abs(delta)) + ' kg desde el ' + esc(fmtShort(first.date)) +
-        (dd >= 7 ? ' · ' + (delta >= 0 ? '+' : '−') + fmtKg(Math.abs(Math.round(delta / dd * 7 * 100) / 100)) + ' kg/semana (meta: ' + fmtKg(gain[0]) + '–' + fmtKg(gain[1]) + ')' : '') + '</p>';
+        (dd >= 7 ? ' · ' + (delta >= 0 ? '+' : '−') + fmtKg(Math.abs(Math.round(delta / dd * 7 * 100) / 100)) + ' kg/semana (meta: ' + (nut && nut.targets && nut.targets.weeklyGoalText ? esc(nut.targets.weeklyGoalText) : fmtKg(gain[0]) + '–' + fmtKg(gain[1])) + ')' : '') + '</p>';
     }
     var isMon = isoDow(TODAY) === 1;
     var wRows = ws.slice().reverse().slice(0, 8).map(function (p) {
@@ -8816,7 +9643,7 @@ window.Rig = Rig;
   function viewFood() {
     var n = nutri();
     var out = [];
-    out.push('<header class="page-head"><p class="eyebrow">Comer para crecer</p><h1 class="h-page">Comida</h1></header>');
+    out.push('<header class="page-head"><p class="eyebrow">' + (customPlan() ? 'Comer para tu meta' : 'Comer para crecer') + '</p><h1 class="h-page">Comida</h1></header>');
     if (!n) { out.push('<div class="empty">La guía de comida se está cargando.</div>'); return out.join(''); }
     var cw = currentWeight();
     var tg = targetsFor(cw.kg);
@@ -8824,7 +9651,7 @@ window.Rig = Rig;
     var bday = BDAY();
     var peakOn = TODAY >= addDays(bday, -3) && TODAY <= bday;
     var peak = n.peak && arr(n.peak.items).length
-      ? '<section class="card peak stack"><span class="eyebrow">' + (peakOn ? 'Ahora' : 'Para el 19') + '</span><h2 class="h-sec">' + esc(n.peak.title || 'Del 17 al 19') + '</h2><ul class="bullets">' +
+      ? '<section class="card peak stack"><span class="eyebrow">' + (peakOn ? 'Ahora' : (GOAL().custom ? 'Para tu meta' : 'Para el 19')) + '</span><h2 class="h-sec">' + esc(n.peak.title || 'Del 17 al 19') + '</h2><ul class="bullets">' +
         arr(n.peak.items).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></section>'
       : '';
     if (peakOn && peak) out.push(peak);
@@ -8949,6 +9776,313 @@ window.Rig = Rig;
     if (d) d.textContent = sync.error === 'quota' ? 'La nube está llena. Todo queda guardado en este teléfono.' : t[2];
   }
 
+  // ---------------------------------------------------------------------------
+  // TEST: a coach-style intake that builds a personal plan (src/coach.js). Shown on the first run of a new
+  // phone (installed app, no data) and from Perfil → "Repetir el test". Never inside claude.ai (the owner's page).
+  // ---------------------------------------------------------------------------
+  function coach() { return W.Coach && typeof W.Coach.generate === 'function' ? W.Coach : null; }
+  function testDraft() { var d = uiGet('test:draft', null); return plainObj(d) ? d : {}; }
+  function setTestDraft(d) { uiSet('test:draft', d); }
+  function testStep() { var s = uiGet('test:step', -1); return isNum(s) ? s : -1; }
+  function setTestStep(s) { uiSet('test:step', s); }
+  function needsWelcome() {
+    if (W.claude && typeof W.claude.use === 'function') return false;
+    if (!coach() || customPlan()) return false;
+    var p = profile();
+    if (str(p.nickname).trim() || isNum(p.weightKg)) return false;
+    if (anyKey(store.logs) || anyKey(store.metrics) || anyKey(store.food)) return false;
+    return true;
+  }
+  function testQuestions() { var C = coach(); return C ? C.QUESTIONS : []; }
+  function testValid(q, d) {
+    var v = d[q.id];
+    if (q.type === 'single') return v != null && q.options.some(function (o) { return String(o.v) === String(v); });
+    if (q.type === 'multi') return Array.isArray(v);
+    if (q.type === 'days') return Array.isArray(v) && v.length >= q.min && v.length <= q.max;
+    if (q.type === 'target') {
+      if (!plainObj(v) || typeof v.has !== 'boolean') return false;
+      if (!v.has) return true;
+      var r = coach().targetRange(TODAY);
+      return isYmd(v.date) && v.date >= r.min && v.date <= r.max;
+    }
+    return true; // text and stats are optional
+  }
+
+  function viewTest() {
+    var C = coach();
+    if (!C) return '<div class="empty">El test se está cargando. Vuelve a abrir la app en un momento.</div>';
+    var Q = C.QUESTIONS, step = testStep(), d = testDraft();
+    if (step > Q.length || step < -1) step = -1;
+    if (step === Q.length) {
+      var miss = C.missing(d);
+      if (miss) { for (var i = 0; i < Q.length; i++) if (Q[i].id === miss) { step = i; setTestStep(i); break; } }
+      else return testResultHTML(d);
+    }
+    if (step === -1) return testIntroHTML();
+    return testQuestionHTML(Q[step], step, Q.length, d);
+  }
+
+  function testIntroHTML() {
+    var redo = !!customPlan();
+    var out = ['<section class="test stack-lg">'];
+    out.push('<header class="test-hero"><svg class="test-laurel" aria-hidden="true"><use href="#laurel"/></svg>' +
+      '<p class="eyebrow">' + (redo ? 'Repetir el test' : 'Bía · tu entrenador') + '</p><h1 class="h-page" id="test-q" tabindex="-1">' + (redo ? 'Ajusta tu plan' : 'Arma tu plan') + '</h1>' +
+      '<p class="lead">' + (redo
+        ? 'Responde de nuevo y armo un plan nuevo desde hoy. Tus entrenos, pesos y medidas se conservan.'
+        : 'Te hago ' + testQuestions().length + ' preguntas, como lo haría un entrenador. Con tus respuestas armo tu rutina de gimnasio, tu comida y tu cuenta regresiva. Toma unos 3 minutos.') + '</p></header>');
+    out.push('<i class="meander myth-band" aria-hidden="true"></i>');
+    out.push('<ol class="steps"><li><span><b>Tu objetivo</b> y las zonas que quieres priorizar.</span></li>' +
+      '<li><span><b>Tu experiencia</b>, tus días y el tiempo que tienes.</span></li>' +
+      '<li><span><b>Molestias y datos básicos</b> para cuidar tus articulaciones y calcular tu comida.</span></li></ol>');
+    out.push('<button type="button" class="btn btn-primary btn-lg btn-block" data-action="test-start">' + (redo ? 'Empezar' : 'Empezar el test') + '</button>');
+    if (redo) {
+      out.push('<button type="button" class="btn btn-ghost btn-block" data-action="test-cancel">Volver sin cambiar mi plan</button>');
+    } else {
+      out.push('<section class="card stack"><h2 class="h-sec">¿Ya usas Bía en otro teléfono?</h2>' +
+        '<p class="small muted">En el otro teléfono ve a <b>Perfil → Copiar mis datos</b> y pega aquí el texto. Sigues con tu plan y tu historial.</p>' +
+        '<div class="field"><label for="importar-texto">Tu copia</label><textarea class="inp" id="importar-texto" rows="4" placeholder="Pega aquí el texto de tu copia"></textarea></div>' +
+        '<button type="button" class="btn btn-secondary" id="importar-btn" data-action="backup-import">Restaurar mi copia</button>' +
+        '<p class="small" id="importar-msg" aria-live="polite"></p></section>');
+    }
+    out.push('</section>');
+    return out.join('');
+  }
+
+  function testTopHTML(i, n) {
+    var pct = Math.round((i + 1) / (n + 1) * 100);
+    return '<div class="test-top"><button type="button" class="icon-btn plain" data-action="test-back" aria-label="Atrás">' + ic('chevL') + '</button>' +
+      '<div class="test-progress" role="progressbar" aria-label="Pregunta ' + (i + 1) + ' de ' + n + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i style="--p:' + pct + '%"></i></div>' +
+      '<span class="small faint num">' + (i + 1) + '/' + n + '</span></div>';
+  }
+  function optHTML(qid, v, label, desc, checked, role) {
+    return '<button type="button" class="opt" role="' + role + '" aria-checked="' + (checked ? 'true' : 'false') + '" data-action="test-pick" data-q="' + esc(qid) + '" data-v="' + esc(String(v)) + '">' +
+      '<span class="opt-mark" aria-hidden="true">' + ic('check') + '</span><span class="opt-text"><span class="opt-t">' + esc(label) + '</span>' +
+      (desc ? '<span class="opt-d">' + esc(desc) + '</span>' : '') + '</span></button>';
+  }
+  function testQuestionHTML(q, i, n, d) {
+    var v = d[q.id];
+    var out = ['<section class="test stack-lg">', testTopHTML(i, n)];
+    out.push('<header class="stack-sm"><h1 class="h-page test-q" id="test-q" tabindex="-1">' + esc(q.title) + '</h1>' + (q.help ? '<p class="muted">' + esc(q.help) + '</p>' : '') + '</header>');
+    if (q.type === 'single') {
+      out.push('<div class="opts" role="radiogroup" aria-labelledby="test-q">' + q.options.map(function (o) {
+        return optHTML(q.id, o.v, o.label, o.desc, v != null && String(v) === String(o.v), 'radio');
+      }).join('') + '</div>');
+    } else if (q.type === 'multi') {
+      var sel = Array.isArray(v) ? v : null;
+      out.push('<div class="opts" role="group" aria-labelledby="test-q">' + q.options.map(function (o) {
+        return optHTML(q.id, o.v, o.label, '', !!sel && sel.indexOf(o.v) >= 0, 'checkbox');
+      }).join('') + (q.noneLabel ? optHTML(q.id, '__none', q.noneLabel, '', !!sel && !sel.length, 'checkbox') : '') + '</div>' +
+      (q.max ? '<p class="small faint">Puedes elegir hasta ' + q.max + '.</p>' : ''));
+    } else if (q.type === 'days') {
+      var days = Array.isArray(v) ? v : [];
+      out.push('<div class="days-pick" role="group" aria-labelledby="test-q">' + [1, 2, 3, 4, 5, 6, 7].map(function (dw) {
+        var on = days.indexOf(dw) >= 0;
+        return '<button type="button" class="day-pick" aria-pressed="' + on + '" data-action="test-day" data-v="' + dw + '" aria-label="' + WDL[dw - 1] + '">' +
+          '<b>' + WD1[dw - 1] + '</b><span>' + WD[dw - 1] + '</span></button>';
+      }).join('') + '</div>' +
+        '<p class="small muted" aria-live="polite">' + (days.length ? 'Elegiste ' + days.length + ' ' + plural(days.length, 'día', 'días') + (days.length < 2 ? ': elige al menos 2.' : '.') : 'Toca los días en que puedes ir.') + '</p>');
+    } else if (q.type === 'target') {
+      var t = plainObj(v) ? v : {};
+      var r = coach().targetRange(TODAY);
+      out.push('<div class="opts" role="radiogroup" aria-labelledby="test-q">' +
+        optHTML(q.id, 'si', 'Sí, tengo una fecha', 'Te muestro la cuenta regresiva y llegas en tu mejor momento.', t.has === true, 'radio') +
+        optHTML(q.id, 'no', 'No, quiero un plan continuo', 'Te pongo una primera meta en 8 semanas para medir tu avance.', t.has === false, 'radio') + '</div>');
+      if (t.has === true) {
+        var bad = isYmd(t.date) && (t.date < r.min || t.date > r.max);
+        out.push('<div class="card stack"><div class="field"><label for="test-date">¿Qué día?</label>' +
+          '<input class="inp" type="date" id="test-date" data-test="target-date" min="' + r.min + '" max="' + r.max + '" value="' + (isYmd(t.date) ? t.date : '') + '"></div>' +
+          '<p class="small ' + (bad ? 'note-err' : 'faint') + '" id="test-date-msg">' + (bad ? 'Elige una fecha entre el ' + esc(fmtShort(r.min)) + ' y el ' + esc(fmtShort(r.max)) + '.' : 'Entre 2 semanas y 6 meses desde hoy.') + '</p>' +
+          '<div class="field"><label for="test-name">¿Qué pasa ese día? (opcional)</label>' +
+          '<input class="inp" id="test-name" data-test="target-name" maxlength="40" placeholder="Ej.: vacaciones, un matrimonio, mi cumpleaños" value="' + esc(str(t.name)) + '"></div></div>');
+      }
+    } else if (q.type === 'text') {
+      out.push('<div class="field"><label for="test-text">' + esc(q.title) + '</label><input class="inp" id="test-text" data-test="' + esc(q.id) + '" maxlength="30" autocomplete="nickname" placeholder="' + esc(q.placeholder || '') + '" value="' + esc(str(v)) + '"></div>');
+    } else if (q.type === 'stats') {
+      out.push('<div class="form-grid">' +
+        '<div class="field"><label for="test-peso">Peso</label><div class="inp-unit"><input class="inp" id="test-peso" data-test="weightKg" inputmode="decimal" autocomplete="off" placeholder="60" value="' + (isNum(d.weightKg) ? esc(fmtKg(d.weightKg)) : '') + '"><span>kg</span></div></div>' +
+        '<div class="field"><label for="test-estatura">Estatura</label><div class="inp-unit"><input class="inp" id="test-estatura" data-test="heightCm" inputmode="numeric" autocomplete="off" placeholder="172" value="' + (isNum(d.heightCm) ? d.heightCm : '') + '"><span>cm</span></div></div>' +
+        '<div class="field"><label for="test-edad">Edad</label><div class="inp-unit"><input class="inp" id="test-edad" data-test="age" inputmode="numeric" autocomplete="off" placeholder="—" value="' + (isNum(d.age) ? d.age : '') + '"><span>años</span></div></div>' +
+        '</div><p class="small" id="test-stats-msg" aria-live="polite"></p>');
+    }
+    var valid = testValid(q, d);
+    out.push('<div class="test-foot"><button type="button" class="btn btn-primary btn-lg btn-block" id="test-next" data-action="test-next"' + (valid ? '' : ' disabled') + '>' +
+      (i === n - 1 ? 'Ver mi plan' : 'Siguiente') + '</button></div>');
+    out.push('</section>');
+    return out.join('');
+  }
+
+  var testPreview = { key: '', r: null };
+  function testGenerate(d) {
+    var key = TODAY + '|' + JSON.stringify(d);
+    if (testPreview.key !== key) testPreview = { key: key, r: coach().generate(d, TODAY) };
+    return testPreview.r;
+  }
+  function testResultHTML(d) {
+    var r;
+    try { r = testGenerate(d); } catch (e) {
+      if (W.console && console.warn) console.warn('plan generation failed', e);
+      return '<section class="test stack-lg"><h1 class="h-page">No pude armar el plan</h1><p class="lead">Revisa tus respuestas e inténtalo otra vez.</p>' +
+        '<button type="button" class="btn btn-primary btn-block" data-action="test-edit">Revisar respuestas</button></section>';
+    }
+    var s = r.summary, p = r.program;
+    var out = ['<section class="test stack-lg">'];
+    out.push('<header class="test-hero"><svg class="test-laurel" aria-hidden="true"><use href="#laurel"/></svg><p class="eyebrow">Tu plan' + (str(d.nickname).trim() ? ', ' + esc(str(d.nickname).trim()) : '') + '</p>' +
+      '<h1 class="h-page" id="test-q" tabindex="-1">' + esc(s.headline) + '</h1><p class="lead">' + esc(s.why) + '</p></header>');
+    out.push('<i class="meander myth-band" aria-hidden="true"></i>');
+    out.push('<dl class="plan-sum">' + s.items.map(function (it) { return '<div><dt>' + esc(it.k) + '</dt><dd>' + esc(it.v) + '</dd></div>'; }).join('') + '</dl>');
+    out.push('<section class="stack-sm"><h2 class="h-sec">Tu semana</h2><ul class="plan-week-sum">' + s.week.map(function (w) {
+      return '<li class="' + (w.rest ? 'is-rest' : '') + '"><span>' + esc(cap(w.day)) + '</span><strong>' + esc(w.text) + '</strong></li>';
+    }).join('') + '</ul></section>');
+    var firstId = null;
+    for (var i = 0; i < p.calendar.length && !firstId; i++) p.calendar[i].sessions.forEach(function (sid) { var x = p.sessions[sid]; if (!firstId && x && x.kind === 'gym') firstId = sid; });
+    var fs = firstId ? p.sessions[firstId] : null;
+    if (fs) {
+      out.push('<section class="card stack"><span class="eyebrow">Tu primera sesión</span><h2 class="h-sec">' + esc(fs.title) + '</h2><ol class="ex-sum">' + fs.blocks.map(function (b) {
+        return '<li><span>' + esc(exName(b.ex)) + '</span><span class="small faint num">' + b.sets + ' × ' + (b.reps ? b.reps[0] + '–' + b.reps[1] : b.secs[0] + '–' + b.secs[1] + ' s') + '</span></li>';
+      }).join('') + '</ol><p class="small muted">La primera semana encuentras tus pesos: termina cada serie con 2–3 repeticiones en reserva y anota todo.</p></section>');
+    }
+    out.push('<div class="test-foot stack-sm"><button type="button" class="btn btn-primary btn-lg btn-block" data-action="test-accept">' + ic('play') + 'Empezar mi plan</button>' +
+      '<button type="button" class="btn btn-ghost btn-block" data-action="test-edit">Cambiar respuestas</button></div>');
+    out.push('</section>');
+    return out.join('');
+  }
+
+  function testNext() {
+    var Q = testQuestions(), st = testStep();
+    if (st < 0 || st >= Q.length) return;
+    var d = testDraft();
+    if (!testValid(Q[st], d)) return;
+    setTestStep(st + 1);
+    render({ scrollTop: true });
+  }
+  var testAdvanceTimer = null;
+  function testPick(qid, raw) {
+    var Q = testQuestions(), q = null;
+    for (var i = 0; i < Q.length; i++) if (Q[i].id === qid) q = Q[i];
+    if (!q) return;
+    var d = testDraft();
+    if (q.type === 'single') {
+      var opt = q.options.filter(function (o) { return String(o.v) === raw; })[0];
+      if (!opt) return;
+      d[q.id] = opt.v;
+      setTestDraft(d);
+      render({ keepScroll: true });
+      clearTimeout(testAdvanceTimer);
+      testAdvanceTimer = setTimeout(function () { if (testQuestions()[testStep()] === q) testNext(); }, 260);
+      return;
+    }
+    if (q.type === 'multi') {
+      var cur = Array.isArray(d[q.id]) ? d[q.id].slice() : [];
+      if (raw === '__none') cur = [];
+      else {
+        var k = cur.indexOf(raw);
+        if (k >= 0) cur.splice(k, 1);
+        else if (q.max && cur.length >= q.max) { toast('Máximo ' + q.max + ': quita una para elegir otra'); return; }
+        else cur.push(raw);
+      }
+      d[q.id] = cur;
+      setTestDraft(d);
+      render({ keepScroll: true });
+      return;
+    }
+    if (q.type === 'target') {
+      var t = plainObj(d.target) ? d.target : {};
+      t.has = raw === 'si';
+      if (!t.has) { delete t.date; }
+      d.target = t;
+      setTestDraft(d);
+      render({ keepScroll: true });
+      if (!t.has) {
+        clearTimeout(testAdvanceTimer);
+        testAdvanceTimer = setTimeout(function () { if (testQuestions()[testStep()] === q) testNext(); }, 260);
+      } else {
+        var di = $('#test-date');
+        if (di && !di.value) setTimeout(function () { try { di.focus(); } catch (e) { /* ignore */ } }, 50);
+      }
+    }
+  }
+  function testInput(el) {
+    var f = el.getAttribute('data-test'), d = testDraft(), val = el.value;
+    if (f === 'nickname') d.nickname = val.slice(0, 30);
+    else if (f === 'target-date' || f === 'target-name') {
+      var t = plainObj(d.target) ? d.target : { has: true };
+      if (f === 'target-date') t.date = isYmd(val) ? val : null; else t.name = val.slice(0, 40);
+      d.target = t;
+      if (f === 'target-date') {
+        var r = coach().targetRange(TODAY), m = $('#test-date-msg');
+        var bad = isYmd(val) && (val < r.min || val > r.max);
+        if (m) { m.className = 'small ' + (bad ? 'note-err' : 'faint'); m.textContent = bad ? 'Elige una fecha entre el ' + fmtShort(r.min) + ' y el ' + fmtShort(r.max) + '.' : 'Entre 2 semanas y 6 meses desde hoy.'; }
+      }
+    } else if (f === 'weightKg' || f === 'heightCm' || f === 'age') {
+      var n = parseNum(val);
+      var lim = { weightKg: [30, 250], heightCm: [120, 230], age: [12, 99] }[f];
+      var msg = $('#test-stats-msg');
+      if (n == null) delete d[f];
+      else if (n < lim[0] || n > lim[1]) {
+        delete d[f];
+        if (msg) { msg.className = 'small note-err'; msg.textContent = { weightKg: 'El peso va en kilos (30–250).', heightCm: 'La estatura va en centímetros (120–230).', age: 'La edad va entre 12 y 99.' }[f]; }
+      } else {
+        d[f] = f === 'weightKg' ? Math.round(n * 10) / 10 : Math.round(n);
+        if (msg) { msg.className = 'small'; msg.textContent = ''; }
+      }
+    }
+    setTestDraft(d);
+    var Q = testQuestions(), st = testStep(), btn = $('#test-next');
+    if (btn && Q[st]) btn.disabled = !testValid(Q[st], d);
+  }
+  function testAccept() {
+    var C = coach(), d = testDraft();
+    if (!C || C.missing(d)) { render({}); return; }
+    var r;
+    try { r = testGenerate(d); } catch (e) { toast('No pude armar el plan. Revisa tus respuestas.'); return; }
+    var program = JSON.parse(JSON.stringify(r.program));
+    var old = customPlan();
+    // Earlier templates stay, so past workouts keep their names and exercises.
+    if (old && old.program && plainObj(old.program.sessions)) {
+      Object.keys(old.program.sessions).forEach(function (id) { if (!program.sessions[id]) program.sessions[id] = old.program.sessions[id]; });
+    }
+    var next = Object.assign({}, profile(), {
+      plan: { v: 1, createdOn: TODAY, answers: d, program: program, nutrition: r.nutrition, summary: r.summary }
+    });
+    delete next.updatedAt;
+    if (str(d.nickname).trim()) next.nickname = str(d.nickname).trim().slice(0, 30);
+    if (isNum(d.weightKg)) next.weightKg = d.weightKg;
+    if (isNum(d.heightCm)) next.heightCm = d.heightCm;
+    if (isNum(d.age)) next.age = d.age;
+    ['nickname', 'weightKg', 'heightCm', 'age'].forEach(function (k) { if (next[k] === undefined) next[k] = k === 'nickname' ? '' : null; });
+    putDoc('profile', 'me', next);
+    uiSet('test:draft', null);
+    setTestStep(-1);
+    testPreview = { key: '', r: null };
+    go('hoy');
+    toast(old ? 'Tu plan nuevo está listo' : 'Tu plan está listo');
+  }
+  function testCancel() {
+    uiSet('test:draft', null);
+    setTestStep(-1);
+    go(customPlan() ? 'perfil' : 'hoy');
+  }
+  function afterTestRender() {
+    var h = $('#test-q');
+    if (h && document.activeElement !== h && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) {
+      try { h.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+    }
+  }
+
+  /** Perfil: the personal plan (only for plans made with the test). */
+  function planCardHTML() {
+    var cp = customPlan();
+    if (!cp) return '';
+    var sm = plainObj(cp.summary) ? cp.summary : {};
+    var items = arr(sm.items).filter(function (it) { return it && it.k && it.k !== 'Comida'; });
+    return '<section class="card stack"><div class="myth"><svg aria-hidden="true"><use href="#laurel"/></svg><div class="stack-sm">' +
+      '<span class="eyebrow">Tu plan' + (isYmd(cp.createdOn) ? ' · desde el ' + esc(fmtShort(cp.createdOn)) : '') + '</span>' +
+      '<h2 class="h-sec">' + esc(sm.headline || 'Plan personal') + '</h2></div></div>' +
+      (items.length ? '<dl class="plan-sum">' + items.map(function (it) { return '<div><dt>' + esc(it.k) + '</dt><dd>' + esc(it.v) + '</dd></div>'; }).join('') + '</dl>' : '') +
+      '<p class="small muted">¿Cambió tu objetivo, tus días o tu tiempo? Repite el test: tus entrenos y medidas se conservan y el calendario empieza de nuevo desde hoy.</p>' +
+      '<button type="button" class="btn btn-secondary" data-action="test-redo">Repetir el test</button></section>';
+  }
+
   var profileTimer = null;
   function viewProfile() {
     var p = profile();
@@ -8964,6 +10098,8 @@ window.Rig = Rig;
       '<div class="field"><label for="perfil-edad">Edad</label><div class="inp-unit"><input class="inp" id="perfil-edad" data-profile="age" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="—" value="' + (isNum(p.age) ? p.age : '') + '"><span>años</span></div></div>' +
       '<p class="small span-2" id="perfil-msg" aria-live="polite">' + (cw.example ? 'Sin peso uso un ejemplo de 60 kg.' : 'Tus metas: ' + fmtInt(tg.kcal) + ' kcal y ' + tg.protein + ' g de proteína al día.') + '</p>' +
       '</form></section>');
+
+    out.push(planCardHTML());
 
     out.push('<section class="sec"><h2 class="h-sec">Dónde se guardan tus datos</h2><div class="card stack">' +
       '<div><span class="sync-pill" id="sync-pill"><i aria-hidden="true"></i>…</span></div>' +
@@ -9016,12 +10152,13 @@ window.Rig = Rig;
     if (h != null && (h < 120 || h > 230)) { errs.push('la estatura va en centímetros (120–230)'); h = undefined; }
     if (a != null && (a < 12 || a > 99)) { errs.push('la edad va entre 12 y 99'); a = undefined; }
     var cur = profile();
-    var next = {
+    var next = Object.assign({}, cur, {
       nickname: nick,
       weightKg: w === undefined ? (isNum(cur.weightKg) ? cur.weightKg : null) : (w == null ? null : Math.round(w * 10) / 10),
       heightCm: h === undefined ? (isNum(cur.heightCm) ? cur.heightCm : null) : (h == null ? null : Math.round(h)),
       age: a === undefined ? (isNum(cur.age) ? cur.age : null) : (a == null ? null : Math.round(a))
-    };
+    });
+    delete next.updatedAt;
     var changed = putDoc('profile', 'me', next);
     if (msg) {
       if (errs.length && final) { msg.className = 'small span-2 note-err'; msg.textContent = 'Revisa: ' + errs.join('; ') + '.'; }
@@ -9181,6 +10318,7 @@ window.Rig = Rig;
       if (!text) { if (msg) { msg.className = 'small note-err'; msg.textContent = 'Pega primero el texto de tu copia.'; } return; }
       var r = importData(text);
       if (r.ok) {
+        if (document.body.classList.contains('is-test') && !needsWelcome()) { go('hoy'); toast(r.n ? 'Datos restaurados' : 'Nada nuevo para importar'); return; }
         render({ keepScroll: true });
         var m2 = $('#importar-msg');
         if (m2) { m2.className = 'small note-ok'; m2.textContent = r.msg; }
@@ -9189,7 +10327,31 @@ window.Rig = Rig;
     },
     'wipe-ask': function () { var z = $('#borrar-zona'); if (z) { z.innerHTML = deleteZoneHTML(true); var no = $('#borrar-no'); if (no) no.focus(); } },
     'wipe-cancel': function () { var z = $('#borrar-zona'); if (z) z.innerHTML = deleteZoneHTML(false); },
-    'wipe': function () { wipeAll(); render({}); toast('Datos borrados'); }
+    'wipe': function () { wipeAll(); render({}); toast('Datos borrados'); },
+    'test-start': function () { setTestStep(0); render({ scrollTop: true }); },
+    'test-back': function () {
+      var st = testStep();
+      if (st <= -1) { if (customPlan()) testCancel(); return; }
+      setTestStep(st - 1); render({ scrollTop: true });
+    },
+    'test-next': function () { testNext(); },
+    'test-pick': function (el) { testPick(el.getAttribute('data-q'), el.getAttribute('data-v')); },
+    'test-day': function (el) {
+      var d = testDraft(), v = +el.getAttribute('data-v');
+      var days = Array.isArray(d.days) ? d.days.slice() : [];
+      var i = days.indexOf(v);
+      if (i >= 0) days.splice(i, 1); else if (days.length < 6) days.push(v); else { toast('Máximo 6 días: deja al menos uno de descanso'); return; }
+      d.days = days.sort(); setTestDraft(d); render({ keepScroll: true });
+    },
+    'test-edit': function () { setTestStep(0); render({ scrollTop: true }); },
+    'test-accept': function () { testAccept(); },
+    'test-cancel': function () { testCancel(); },
+    'test-redo': function () {
+      var cp = customPlan();
+      setTestDraft(cp && plainObj(cp.answers) ? JSON.parse(JSON.stringify(cp.answers)) : {});
+      setTestStep(-1);
+      go('test');
+    }
   };
 
   function staleBox(el, asking) {
@@ -9253,13 +10415,16 @@ window.Rig = Rig;
     if (el.getAttribute('data-profile')) {
       clearTimeout(profileTimer);
       profileTimer = setTimeout(function () { saveProfileFromForm(false); }, 700);
+      return;
     }
+    if (el.getAttribute('data-test')) testInput(el);
   }
   function onChange(e) {
     var el = e.target;
     if (!el || !el.getAttribute) return;
     if (el.getAttribute('data-check')) { toggleFoodCheck(el.getAttribute('data-check'), el.checked); return; }
     if (el.getAttribute('data-profile')) { clearTimeout(profileTimer); saveProfileFromForm(true); return; }
+    if (el.getAttribute('data-test')) { testInput(el); return; }
     if (el.getAttribute('data-field') === 'notes') { clearTimeout(notesTimer); notesTimer = null; notesEl = null; updateCurrent(function (l) { l.notes = el.value.slice(0, 2000); }); }
   }
   function onSubmit(e) {
